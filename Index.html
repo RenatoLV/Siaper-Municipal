@@ -141,7 +141,10 @@
   </div>
 
   <button id="btn-manual-save" class="btn-primary w-full text-[0.85em] flex justify-center items-center gap-2 bg-emerald-600 hover:bg-emerald-700 shadow-md mt-1">
-    <span>☁️</span> Guardar Progreso en Nube
+    <span>☁️</span> <span id="lbl-btn-manual-save">Guardar Progreso en Nube</span>
+  </button>
+  <button id="btn-save-as-new" class="btn-ghost w-full text-[0.8em] flex justify-center items-center gap-1.5 border-teal text-teal hover:bg-teal hover:text-white mt-1 hidden" type="button">
+    <span>➕</span> Guardar como Nuevo Lote (Copia)
   </button>
 
   <hr class="border-linesoft my-1">
@@ -732,9 +735,14 @@
           <span class="text-xs bg-teal text-white font-bold px-2 py-0.5 rounded-full shadow-sm" id="lbl-count">0</span>
         </div>
         
-        <div class="text-[0.78em] text-inksoft mb-2 border-b border-line pb-2.5 flex justify-between">
-          <span>Módulo: <strong id="lbl-modulo" class="text-teal">Permisos y Feriados</strong></span>
-          <span class="text-emerald-700 font-medium">Formato CSV 100%</span>
+        <div class="text-[0.78em] text-inksoft mb-2 border-b border-line pb-2.5 flex flex-col gap-1">
+          <div class="flex justify-between items-center">
+            <span>Módulo: <strong id="lbl-modulo" class="text-teal">Permisos y Feriados</strong></span>
+            <span class="text-emerald-700 font-medium">Formato CSV 100%</span>
+          </div>
+          <div id="status-cloud-badge" class="text-[0.82em] font-medium text-slate-500 flex items-center justify-between pt-1 border-t border-linesoft/60">
+            <span>☁️ Nuevo lote en curso</span>
+          </div>
         </div>
         
         <div class="mb-2 relative">
@@ -748,6 +756,9 @@
           </div>
         </div>
 
+        <button type="button" class="btn-primary w-full bg-emerald-600 hover:bg-emerald-700 focus:ring-emerald-600 text-[0.92em] flex items-center justify-center gap-2 mb-2" id="btnGuardarNubeDirecto">
+          <span>☁️</span> <span id="lbl-btnGuardarNubeDirecto">Guardar en la Nube</span>
+        </button>
         <button type="button" class="btn-primary w-full bg-blue-600 hover:bg-blue-700 focus:ring-blue-600 text-[0.95em] flex items-center justify-center gap-2 mb-2" id="btnExportar">
           <span>📥</span> <span>Descargar CSV Oficial</span>
         </button>

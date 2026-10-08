@@ -11,7 +11,12 @@ let historialCargado = false;
 // 1. AUTOGUARDADO LOCAL EN EL NAVEGADOR
 function triggerAutoSave(dataObj, activeTab) {
     try {
-        localStorage.setItem(AUTOSAVE_KEY, JSON.stringify({ data: dataObj, tab: activeTab, date: new Date().toISOString() }));
+        localStorage.setItem(AUTOSAVE_KEY, JSON.stringify({
+            data: dataObj,
+            tab: activeTab,
+            emisionIds: window.currentEmisionId || {},
+            date: new Date().toISOString()
+        }));
     } catch(e) { console.warn("El almacenamiento local está deshabilitado.", e); }
 }
 
@@ -20,13 +25,18 @@ function checkAutoSave() {
         const saved = localStorage.getItem(AUTOSAVE_KEY);
         if (saved) {
             const parsed = JSON.parse(saved);
-            const totalItems = parsed.data.permisos.length + parsed.data.licencias.length + parsed.data.calificaciones.length;
+            const totalItems = ((parsed.data && parsed.data.permisos) ? parsed.data.permisos.length : 0) +
+                               ((parsed.data && parsed.data.licencias) ? parsed.data.licencias.length : 0) +
+                               ((parsed.data && parsed.data.calificaciones) ? parsed.data.calificaciones.length : 0);
             if (totalItems > 0 && $('local-recovery-box')) {
                 $('local-recovery-box').classList.remove('hidden');
                 $('local-recovery-box').classList.add('flex');
                 
                 $('btn-restore-local').onclick = () => {
                     appData = parsed.data;
+                    if (parsed.emisionIds) {
+                        window.currentEmisionId = parsed.emisionIds;
+                    }
                     const tab = parsed.tab || 'permisos';
                     
                     qa('.tab-btn').forEach(b => b.classList.remove('active'));
@@ -39,6 +49,7 @@ function checkAutoSave() {
                     $('badge-tab').textContent = tab.toUpperCase();
                     
                     renderMiniList();
+                    actualizarEstadoLoteUI();
                     
                     $('local-recovery-box').classList.add('hidden');
                     $('local-recovery-box').classList.remove('flex');
@@ -54,44 +65,173 @@ function checkAutoSave() {
         }
     } catch(e) {}
 }
-document.addEventListener('DOMContentLoaded', checkAutoSave);
+document.addEventListener('DOMContentLoaded', () => {
+    checkAutoSave();
+    actualizarEstadoLoteUI();
+});
 
 // 2. CONTROL DEL PANEL DE HISTORIAL
-btnHistory.addEventListener('click', (e) => {
-    e.stopPropagation();
-    panelHistory.style.transform = 'translateX(0)';
-    cargarListaHistorial();
-});
+if (btnHistory) {
+    btnHistory.addEventListener('click', (e) => {
+        e.stopPropagation();
+        panelHistory.style.transform = 'translateX(0)';
+        cargarListaHistorial();
+    });
+}
 
-$('btn-history-close').addEventListener('click', () => panelHistory.style.transform = 'translateX(-100%)');
+if ($('btn-history-close')) {
+    $('btn-history-close').addEventListener('click', () => panelHistory.style.transform = 'translateX(-100%)');
+}
 
-$('history-search').addEventListener('input', () => {
-    if (historialCargado) renderizarHistorial();
-});
+if ($('history-search')) {
+    $('history-search').addEventListener('input', () => {
+        if (historialCargado) renderizarHistorial();
+    });
+}
 
-// 3. GUARDAR EN LA NUBE MANUALMENTE
-if($('btn-manual-save')) {
-    $('btn-manual-save').addEventListener('click', () => {
-        const data = appData[currentTab];
-        if(data.length === 0){ 
-            showToast("No hay registros en curso para guardar.", "⚠️");
-            return; 
+// 3. GESTIÓN DEL ESTADO DEL LOTE Y GUARDADO EN LA NUBE
+function actualizarEstadoLoteUI() {
+    const idActual = typeof obtenerEmisionIdActual === 'function' ? obtenerEmisionIdActual(currentTab) : null;
+    
+    // Botón en panel de historial
+    const lblManual = $('lbl-btn-manual-save');
+    if (lblManual) {
+        lblManual.textContent = idActual ? "Actualizar Lote en Nube" : "Guardar Progreso en Nube";
+    }
+    
+    // Botón "Guardar como Nuevo Lote"
+    const btnSaveNew = $('btn-save-as-new');
+    if (btnSaveNew) {
+        if (idActual) {
+            btnSaveNew.classList.remove('hidden');
+        } else {
+            btnSaveNew.classList.add('hidden');
         }
-        
-        const datosJSON = JSON.stringify({ modulo: currentTab, cantidadRegistros: data.length, datos: data });
-        $('btn-manual-save').disabled = true;
-        $('btn-manual-save').innerHTML = "⏳ Guardando en la nube...";
-        
-        SiaperApi.guardarEmision(datosJSON, () => {
-                showToast("Progreso guardado correctamente.", "✅");
-                cargarListaHistorial(); 
-                $('btn-manual-save').disabled = false;
-                $('btn-manual-save').innerHTML = "<span>☁️</span> Guardar Progreso en Nube";
-            }, () => {
-                showToast("Error al guardar en el servidor.", "❌");
-                $('btn-manual-save').disabled = false;
-                $('btn-manual-save').innerHTML = "<span>☁️</span> Intentar nuevamente";
-            });
+    }
+
+    // Botón de guardado directo en panel principal
+    const lblDirecto = $('lbl-btnGuardarNubeDirecto');
+    if (lblDirecto) {
+        lblDirecto.textContent = idActual ? "Actualizar en la Nube" : "Guardar en la Nube";
+    }
+
+    // Badge de estado de nube
+    const badge = $('status-cloud-badge');
+    if (badge) {
+        if (idActual) {
+            badge.innerHTML = `
+              <span class="inline-flex items-center gap-1.5 text-emerald-800 font-bold">
+                <span class="text-xs">☁️</span> Lote sincronizado
+              </span>
+              <button type="button" class="text-[0.9em] text-blue-600 hover:text-blue-800 hover:underline font-semibold cursor-pointer" onclick="iniciarNuevoLote()">
+                ➕ Desvincular / Nuevo Lote
+              </button>
+            `;
+        } else {
+            badge.innerHTML = `
+              <span class="text-slate-500">☁️ Lote nuevo (pendiente de guardar)</span>
+            `;
+        }
+    }
+}
+
+function iniciarNuevoLote() {
+    if (typeof establecerEmisionIdActual === 'function') {
+        establecerEmisionIdActual(currentTab, null);
+    }
+    actualizarEstadoLoteUI();
+    showToast('Desvinculado del lote anterior. El próximo guardado creará un nuevo registro independiente.', 'ℹ️');
+}
+
+/**
+ * Guarda o actualiza el lote en Google Sheets mediante Apps Script.
+ * @param {boolean} forzarNuevo - Si es true, ignora el ID actual y genera uno nuevo (copia nueva).
+ */
+function guardarProgresoEnNube(forzarNuevo = false) {
+    const data = appData[currentTab];
+    if (!data || data.length === 0) {
+        showToast("No hay registros en curso para guardar.", "⚠️");
+        return;
+    }
+
+    const idParaGuardar = forzarNuevo ? null : (typeof obtenerEmisionIdActual === 'function' ? obtenerEmisionIdActual(currentTab) : null);
+    
+    const payload = {
+        id: idParaGuardar,
+        modulo: currentTab,
+        cantidadRegistros: data.length,
+        datos: data
+    };
+    const datosJSON = JSON.stringify(payload);
+
+    const btnManual = $('btn-manual-save');
+    const btnDirecto = $('btnGuardarNubeDirecto');
+    const btnNew = $('btn-save-as-new');
+
+    if (btnManual) { btnManual.disabled = true; btnManual.innerHTML = "⏳ Guardando en la nube..."; }
+    if (btnDirecto) { btnDirecto.disabled = true; btnDirecto.innerHTML = "⏳ Guardando..."; }
+    if (btnNew) { btnNew.disabled = true; }
+
+    SiaperApi.guardarEmision(datosJSON, (res) => {
+        if (btnManual) {
+            btnManual.disabled = false;
+            btnManual.innerHTML = '<span>☁️</span> <span id="lbl-btn-manual-save">Guardar Progreso en Nube</span>';
+        }
+        if (btnDirecto) {
+            btnDirecto.disabled = false;
+            btnDirecto.innerHTML = '<span>☁️</span> <span id="lbl-btnGuardarNubeDirecto">Guardar en la Nube</span>';
+        }
+        if (btnNew) { btnNew.disabled = false; }
+
+        if (res && res.success) {
+            if (res.id && typeof establecerEmisionIdActual === 'function') {
+                establecerEmisionIdActual(currentTab, res.id);
+            }
+            
+            const msg = res.isUpdate
+                ? "Lote actualizado exitosamente (guardado único sin duplicar)."
+                : "Nuevo lote guardado exitosamente en la nube.";
+            showToast(msg, "✅");
+            actualizarEstadoLoteUI();
+            cargarListaHistorial();
+        } else {
+            showToast("Error al guardar: " + (res && res.error ? res.error : "desconocido"), "❌");
+            actualizarEstadoLoteUI();
+        }
+    }, (error) => {
+        if (btnManual) {
+            btnManual.disabled = false;
+            btnManual.innerHTML = '<span>☁️</span> <span id="lbl-btn-manual-save">Guardar Progreso en Nube</span>';
+        }
+        if (btnDirecto) {
+            btnDirecto.disabled = false;
+            btnDirecto.innerHTML = '<span>☁️</span> <span id="lbl-btnGuardarNubeDirecto">Guardar en la Nube</span>';
+        }
+        if (btnNew) { btnNew.disabled = false; }
+
+        showToast("Error de conexión al guardar en el servidor.", "❌");
+        actualizarEstadoLoteUI();
+    });
+}
+
+// Botón manual en drawer de historial
+if ($('btn-manual-save')) {
+    $('btn-manual-save').addEventListener('click', () => {
+        guardarProgresoEnNube(false);
+    });
+}
+
+// Botón guardar como nuevo lote
+if ($('btn-save-as-new')) {
+    $('btn-save-as-new').addEventListener('click', () => {
+        guardarProgresoEnNube(true);
+    });
+}
+
+// Botón directo en pantalla principal
+if ($('btnGuardarNubeDirecto')) {
+    $('btnGuardarNubeDirecto').addEventListener('click', () => {
+        guardarProgresoEnNube(false);
     });
 }
 
@@ -126,13 +266,15 @@ function renderizarHistorial() {
     const list = $('history-list');
     const search = $('history-search');
     const count = $('history-result-count');
-    const termino = normalizarBusquedaHistorial(search.value);
+    const termino = search ? normalizarBusquedaHistorial(search.value) : '';
     const lotes = historialesEnMemoria
         .map((h, index) => ({ h, index }))
         .filter(({ h }) => coincideBusquedaHistorial(h, termino));
 
-    count.classList.toggle('hidden', !termino);
-    count.textContent = termino ? `${lotes.length} de ${historialesEnMemoria.length}` : '';
+    if (count) {
+        count.classList.toggle('hidden', !termino);
+        count.textContent = termino ? `${lotes.length} de ${historialesEnMemoria.length}` : '';
+    }
 
     if (lotes.length === 0) {
         const mensaje = termino
@@ -142,9 +284,21 @@ function renderizarHistorial() {
         return;
     }
 
+    const idActualLote = typeof obtenerEmisionIdActual === 'function' ? obtenerEmisionIdActual(currentTab) : null;
+
     list.innerHTML = lotes.map(({ h, index }) => {
-          const d = new Date(h.fecha);
-          const fStr = d.toLocaleDateString('es-CL', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+          let fStr = 'Sin fecha';
+          try {
+              const d = new Date(h.fecha);
+              if (!isNaN(d.getTime())) {
+                  fStr = d.toLocaleDateString('es-CL', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+              } else if (h.fecha) {
+                  fStr = String(h.fecha);
+              }
+          } catch(e) {
+              fStr = String(h.fecha || 'Sin fecha');
+          }
+
           const cantidad = Number(h.cantidad) || 0;
           const textoCantidad = `${cantidad} ${cantidad === 1 ? 'registro respaldado' : 'registros respaldados'}`;
           
@@ -157,12 +311,18 @@ function renderizarHistorial() {
           const documento = h.documento || {};
           const docInfoHtml = `<div class="mt-2 flex gap-2 rounded border border-slate-200 bg-white/70 p-2 text-[0.78em] leading-tight text-slate-700"><span aria-hidden="true">📄</span><div class="min-w-0"><div class="font-semibold break-words">${escapeHtml(documento.tipo || 'Documento')} N° ${escapeHtml(documento.numero || 'S/N')}</div><div class="mt-0.5 text-[0.9em] text-slate-500">Emitido: ${escapeHtml(documento.fecha || 'Sin fecha')}</div></div></div>`;
 
+          const esLoteActual = (h.id && h.id === idActualLote);
+          const badgeEnEdicion = esLoteActual ? `<span class="bg-amber-100 text-amber-800 border border-amber-300 text-[0.65em] font-extrabold px-1.5 py-0.5 rounded uppercase">En edición</span>` : '';
+
           return `
-            <article class="rounded-lg border ${colorClass} bg-white p-3 shadow-sm transition-shadow hover:shadow-md">
+            <article class="rounded-lg border ${colorClass} bg-white p-3 shadow-sm transition-shadow hover:shadow-md ${esLoteActual ? 'ring-2 ring-amber-400' : ''}">
               <div class="flex items-start justify-between gap-2">
-                  <span class="inline-flex items-center gap-1 rounded border ${colorClass} px-2 py-0.5 text-[0.7em] font-bold uppercase tracking-wider">
-                    <span aria-hidden="true">${icon}</span> ${escapeHtml(h.modulo || 'sin módulo')}
-                  </span>
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="inline-flex items-center gap-1 rounded border ${colorClass} px-2 py-0.5 text-[0.7em] font-bold uppercase tracking-wider">
+                      <span aria-hidden="true">${icon}</span> ${escapeHtml(h.modulo || 'sin módulo')}
+                    </span>
+                    ${badgeEnEdicion}
+                  </div>
                   <time class="shrink-0 text-right text-[0.68em] font-medium text-inksoft">${fStr}</time>
               </div>
               <div class="mt-2 text-[0.88em] font-bold text-ink">${textoCantidad}</div>
@@ -180,15 +340,13 @@ function renderizarHistorial() {
         }).join('');
 }
 
-// 4. CARGAR Y RENDERIZAR HISTORIAL DESDE LA NUBE.
-// El backend entrega sólo metadatos; el lote completo se solicita al restaurar.
+// 4. CARGAR Y RENDERIZAR HISTORIAL DESDE LA NUBE
 function cargarListaHistorial() {
     historialCargado = false;
     $('history-list').innerHTML = '<div class="text-center text-sm text-inksoft py-4 animate-pulse">Consultando servidor...</div>';
     
     SiaperApi.obtenerHistorial((historial) => {
         historialesEnMemoria = Array.isArray(historial) ? historial : [];
-        
         historialCargado = true;
         renderizarHistorial();
     }, () => {
@@ -236,6 +394,12 @@ function aplicarEmisionRestaurada(emision) {
         $('badge-tab').textContent = mod.toUpperCase();
 
         appData[mod] = datosListos;
+        
+        // Asignar el ID restaurado para que las próximas modificaciones actualicen este mismo lote
+        if (typeof establecerEmisionIdActual === 'function') {
+            establecerEmisionIdActual(mod, emision.id);
+        }
+
         cancelarEdicion(); 
         renderMiniList();
 
@@ -253,9 +417,10 @@ function aplicarEmisionRestaurada(emision) {
             $('l-fEmision').value = isoToInputDate(filaCero[6]);
         }
 
-        validarActual(); 
+        validarActual();
+        actualizarEstadoLoteUI();
         panelHistory.style.transform = 'translateX(-100%)';
-        showToast(`¡Recuperados ${datosListos.length} registros de la nube!`, '☁️');
+        showToast(`¡Recuperados ${datosListos.length} registros! Estás editando este lote único.`, '☁️');
         
     } catch(err) {
         console.error("Error al restaurar lote:", err);
@@ -268,28 +433,27 @@ function eliminarEmisionNube(index) {
     const h = historialesEnMemoria[index];
     if (!h) return;
     
-    // 1. Mostrar la alerta de confirmación
-    const usuarioConfirma = confirm("¿Estás seguro de que deseas eliminar este lote de la nube de forma permanente? Esta acción no se puede deshacer.");
+    const usuarioConfirma = confirm(`¿Estás seguro de que deseas eliminar este lote (${h.modulo.toUpperCase()}) de la nube de forma permanente? Esta acción no se puede deshacer.`);
     
-    // 2. Si el usuario presiona "Aceptar", usuarioConfirma será true y entra al if
     if (usuarioConfirma) {
         $('history-list').innerHTML = '<div class="text-center text-sm text-inksoft py-4 animate-pulse">Eliminando...</div>';
         
-        // Llamada a la API para borrar
         SiaperApi.eliminarEmision(h.id, (success) => {
             if(success) {
                 showToast('Historial eliminado exitosamente.', '✅');
+                if (typeof obtenerEmisionIdActual === 'function' && obtenerEmisionIdActual(h.modulo) === h.id) {
+                    establecerEmisionIdActual(h.modulo, null);
+                }
             } else {
-                showToast('No se encontró el registro a eliminar.', '⚠️');
+                showToast('No se encontró el registro o no coincide el ID.', '⚠️');
             }
             cargarListaHistorial();
+            actualizarEstadoLoteUI();
         }, () => {
             showToast('Error al eliminar el historial.', '❌');
             cargarListaHistorial();
+            actualizarEstadoLoteUI();
         });
-    } else {
-        // Si el usuario presiona "Cancelar", no hace nada y los datos están a salvo.
-        console.log("El usuario canceló la eliminación.");
     }
 }
 </script>

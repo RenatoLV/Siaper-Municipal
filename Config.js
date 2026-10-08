@@ -11,7 +11,7 @@ const APP_CONFIG = Object.freeze({
     bajasHistorico: 'BAJASHISTORICO',
     emisiones: 'Emisiones'
   }),
-  historialLimit: 10
+  historialLimit: 50
 });
 
 function getSpreadsheet_() {

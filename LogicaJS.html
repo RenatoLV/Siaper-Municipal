@@ -5,6 +5,30 @@
 window.appData = { permisos: [], licencias: [], calificaciones: [] };
 window.currentTab = 'permisos';
 window.editIndex = -1;
+window.currentEmisionId = {
+  permisos: null,
+  licencias: null,
+  calificaciones: null
+};
+
+function obtenerEmisionIdActual(tab) {
+  const mod = tab || window.currentTab;
+  return (window.currentEmisionId && window.currentEmisionId[mod]) ? window.currentEmisionId[mod] : null;
+}
+
+function establecerEmisionIdActual(tab, id) {
+  const mod = tab || window.currentTab;
+  if (!window.currentEmisionId) {
+    window.currentEmisionId = { permisos: null, licencias: null, calificaciones: null };
+  }
+  window.currentEmisionId[mod] = id ? String(id).trim() : null;
+  if (typeof triggerAutoSave === 'function') {
+    triggerAutoSave(window.appData, window.currentTab);
+  }
+  if (typeof actualizarEstadoLoteUI === 'function') {
+    actualizarEstadoLoteUI();
+  }
+}
 
 const $ = (id) => document.getElementById(id);
 const q = (sel) => document.querySelector(sel);
@@ -152,6 +176,7 @@ qa('.tab-btn').forEach(btn => {
     cancelarEdicion(); 
     renderMiniList(); 
     validarActual();
+    if (typeof actualizarEstadoLoteUI === 'function') actualizarEstadoLoteUI();
   });
 });
 
@@ -705,9 +730,10 @@ $('btnVaciar').addEventListener('click', () => {
     icon: "⚠️",
     onConfirm: () => {
       appData[currentTab] = []; 
+      establecerEmisionIdActual(currentTab, null);
       cancelarEdicion();
       renderMiniList();
-      showToast('Se vaciaron todos los registros.');
+      showToast('Se vaciaron todos los registros del módulo.');
     }
   });
 });
@@ -738,15 +764,25 @@ $('btnExportar').addEventListener('click', () => {
 
   const fullRows = [header1, header2, ...data];
 
-  const datosJSON = JSON.stringify({
+  const idLoteActual = typeof obtenerEmisionIdActual === 'function' ? obtenerEmisionIdActual(currentTab) : null;
+  const payload = {
+    id: idLoteActual,
     modulo: currentTab,
     cantidadRegistros: data.length,
     datos: data
-  });
+  };
+  const datosJSON = JSON.stringify(payload);
   
   SiaperApi.guardarEmision(
     datosJSON,
-    () => {},
+    (res) => {
+      if (res && res.id && typeof establecerEmisionIdActual === 'function') {
+        establecerEmisionIdActual(currentTab, res.id);
+      }
+      if (typeof cargarListaHistorial === 'function') {
+        cargarListaHistorial();
+      }
+    },
     (err) => console.error('Error guardando en la hoja de Emisiones:', err)
   );
 

@@ -1,0 +1,802 @@
+<script>
+// ==========================================
+// VARIABLES GLOBALES (Ahora accesibles por CargaJS)
+// ==========================================
+window.appData = { permisos: [], licencias: [], calificaciones: [] };
+window.currentTab = 'permisos';
+window.editIndex = -1;
+
+const $ = (id) => document.getElementById(id);
+const q = (sel) => document.querySelector(sel);
+const qa = (sel) => document.querySelectorAll(sel);
+let lookupRequestVersion = 0;
+
+function setLookupStatus(pref, text = '', state = 'neutral') {
+  const status = $(`${pref}-lookup-status`);
+  if (!status) return;
+  status.textContent = text;
+  status.className = `text-[0.72em] mt-1 min-h-4 ${
+    state === 'success' ? 'text-emerald-700' :
+    state === 'warning' ? 'text-amber-700' :
+    state === 'error' ? 'text-red-600' : 'text-inksoft'
+  }`;
+}
+
+// Función estricta de sanitización SIAPER
+function cleanTextoSiaper(texto) {
+  if (!texto) return "";
+  return texto
+    .toUpperCase()
+    .normalize("NFD") 
+    .replace(/[\u0300-\u036f]/g, "") 
+    .replace(/[^A-Z0-9\s.,\-']/g, ""); 
+}
+
+function setRadioVal(name, val) { 
+  const el = q(`input[name="${name}"][value="${val}"]`); 
+  if (el) el.checked = true; 
+}
+
+// ==========================================
+// ACCESIBILIDAD Y UI
+// ==========================================
+let fontScale = 1;
+const panelA11y = $('a11y-panel');
+const btnA11y = $('btn-a11y-toggle');
+
+btnA11y.addEventListener('click', (e) => {
+  e.stopPropagation();
+  panelA11y.classList.add('open');
+});
+
+$('btn-a11y-close').addEventListener('click', () => panelA11y.classList.remove('open'));
+
+function changeFontSize(step) {
+  fontScale += (step * 0.1);
+  if(fontScale < 0.8) fontScale = 0.8;
+  if(fontScale > 1.5) fontScale = 1.5;
+  document.documentElement.style.fontSize = (15 * fontScale) + 'px';
+  $('lbl-fontsize').textContent = Math.round(fontScale * 100) + '%';
+}
+
+function showToast(text, icon = '✓') {
+  const toast = $('toast-notify');
+  $('toast-text').textContent = text;
+  $('toast-icon').textContent = icon;
+  toast.classList.remove('translate-y-24', 'opacity-0');
+  setTimeout(() => {
+    toast.classList.add('translate-y-24', 'opacity-0');
+  }, 3200);
+}
+
+function showModal({ title, message, icon = 'ℹ️', showCancel = false, onConfirm = null }) {
+  const modal = $('app-modal');
+  const lastFocused = document.activeElement;
+  $('modal-title').textContent = title;
+  $('modal-message').textContent = message;
+  $('modal-icon').textContent = icon;
+  
+  const btnCancel = $('modal-btn-cancel');
+  const btnConfirm = $('modal-btn-confirm');
+  
+  if (showCancel) btnCancel.classList.remove('hidden');
+  else btnCancel.classList.add('hidden');
+  
+  modal.classList.remove('hidden');
+  setTimeout(() => btnConfirm.focus(), 0);
+
+  const handleConfirm = () => {
+    modal.classList.add('hidden');
+    btnConfirm.removeEventListener('click', handleConfirm);
+    btnCancel.removeEventListener('click', handleCancel);
+    if (onConfirm) onConfirm();
+    if (lastFocused && typeof lastFocused.focus === 'function') lastFocused.focus();
+  };
+
+  const handleCancel = () => {
+    modal.classList.add('hidden');
+    btnConfirm.removeEventListener('click', handleConfirm);
+    btnCancel.removeEventListener('click', handleCancel);
+    if (lastFocused && typeof lastFocused.focus === 'function') lastFocused.focus();
+  };
+
+  btnConfirm.addEventListener('click', handleConfirm);
+  btnCancel.addEventListener('click', handleCancel);
+}
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !$('app-modal').classList.contains('hidden')) {
+    $('modal-btn-cancel').click();
+  }
+});
+
+document.addEventListener('click', (e) => {
+  if (panelA11y.classList.contains('open') && !panelA11y.contains(e.target) && !btnA11y.contains(e.target)) {
+    panelA11y.classList.remove('open');
+  }
+});
+
+// Navegación rápida por Enter
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') {
+      e.preventDefault(); 
+      const form = e.target.closest('form');
+      if (!form) return;
+      const focusables = Array.from(form.querySelectorAll('input:not([readonly]):not([type="hidden"]):not([disabled]), select:not([disabled])'));
+      const idx = focusables.indexOf(e.target);
+      
+      if (idx > -1 && idx < focusables.length - 1) {
+        let next = focusables[idx + 1];
+        while(next && next.closest('.cond-wrap') && !next.closest('.cond-wrap').classList.contains('show')) {
+          next = focusables[focusables.indexOf(next) + 1];
+        }
+        if(next) next.focus();
+      } else if (idx === focusables.length - 1) {
+        $('btnAgregar').focus();
+      }
+    }
+  }
+});
+
+qa('.tab-btn').forEach(btn => {
+  btn.addEventListener('click', (e) => {
+    qa('.tab-btn').forEach(b => b.classList.remove('active'));
+    e.target.classList.add('active');
+    currentTab = e.target.dataset.tab;
+    qa('.tab-content').forEach(c => c.classList.add('hidden'));
+    $(`form-${currentTab}`).classList.remove('hidden');
+    $('lbl-modulo').textContent = e.target.textContent;
+    $('badge-tab').textContent = currentTab.toUpperCase();
+    
+    cancelarEdicion(); 
+    renderMiniList(); 
+    validarActual();
+  });
+});
+
+function syncInputs(selector, value) { qa(selector).forEach(inp => inp.value = value); }
+
+function calcularDV(run) {
+  let s = 0, m = 2; 
+  const str = String(run).replace(/\D/g, '');
+  for(let i = str.length - 1; i >= 0; i--){ 
+    s += parseInt(str[i],10) * m; 
+    m = m === 7 ? 2 : m + 1; 
+  }
+  const r = 11 - (s % 11); 
+  return r === 11 ? '0' : r === 10 ? 'K' : String(r);
+}
+
+let ultimoRutBuscado = '';
+
+['p','l','c'].forEach(pref => {
+  const runInp = $(`${pref}-run`);
+  const dvInp = $(`${pref}-dv`);
+  const nomInp = $(`${pref}-nombre`);
+  
+  if(runInp) {
+    runInp.addEventListener('input', e => {
+      let val = e.target.value.replace(/[^0-9]/g, '');
+      e.target.value = val;
+      lookupRequestVersion++;
+      setLookupStatus(pref);
+      syncInputs('.p-run-sync', val);
+      
+      if(val.length >= 7) {
+        const autoDV = calcularDV(val);
+        if (dvInp && !dvInp.value) {
+          dvInp.value = autoDV;
+          syncInputs('.p-dv-sync', autoDV);
+        }
+      }
+    });
+
+    runInp.addEventListener('blur', e => {
+      const val = e.target.value.replace(/[^0-9]/g, '');
+      if(val.length >= 7) {
+        
+        const correctDV = calcularDV(val);
+        if(dvInp && dvInp.value.toUpperCase() !== correctDV) {
+          dvInp.value = correctDV;
+          syncInputs('.p-dv-sync', correctDV);
+        }
+
+        if (val !== ultimoRutBuscado && editIndex === -1) {
+          ultimoRutBuscado = val;
+          const requestVersion = ++lookupRequestVersion;
+          if(nomInp) nomInp.value = 'Buscando en base de datos...';
+          setLookupStatus(pref, 'Buscando en nómina…');
+
+          SiaperApi.buscarFuncionario(val, function(respuesta) {
+              if (requestVersion !== lookupRequestVersion || runInp.value !== val) return;
+              if (respuesta && respuesta.encontrado) {
+                if(nomInp) {
+                   nomInp.value = respuesta.nombre;
+                   syncInputs('.p-nombre-sync', respuesta.nombre);
+                }
+                if(dvInp) {
+                   dvInp.value = respuesta.dv;
+                   syncInputs('.p-dv-sync', respuesta.dv);
+                }
+                
+                if (respuesta.desvinculado) {
+                  setLookupStatus(pref, 'Registro encontrado sólo en bajas históricas.', 'warning');
+                  showModal({
+                    title: "¡Atención! Funcionario Desvinculado",
+                    message: `El funcionario ${respuesta.nombre} aparece únicamente en el registro histórico de BAJAS.\nMotivo registrado: ${respuesta.motivoBaja}.\n\n¿Estás seguro de que deseas cargarle una actuación a esta persona?`,
+                    icon: "🚨"
+                  });
+                } else {
+                  const detalleHistorial = respuesta.tieneHistorialBaja ? ' Tiene registro de baja histórico.' : '';
+                  setLookupStatus(pref, `Funcionario activo encontrado.${detalleHistorial}`, 'success');
+                  showToast(`Funcionario activo encontrado: ${respuesta.nombre}`, '🔍');
+                }
+                
+                validarActual();
+              } else {
+                if(nomInp) nomInp.value = '';
+                setLookupStatus(pref, 'RUT no encontrado en la nómina.', 'warning');
+                showToast(`El RUT ${val} no está en la nómina.`, '⚠️');
+                validarActual();
+              }
+            }, function() {
+               if (requestVersion !== lookupRequestVersion || runInp.value !== val) return;
+               if(nomInp) nomInp.value = '';
+               setLookupStatus(pref, 'No fue posible consultar la nómina.', 'error');
+               showToast("Error al conectar con la base de datos.", '❌');
+               validarActual();
+            });
+        } else {
+          validarActual();
+        }
+      }
+    });
+  }
+  
+  if(dvInp) {
+    dvInp.addEventListener('input', e => {
+      let val = e.target.value.toUpperCase().replace(/[^0-9K]/g, '');
+      e.target.value = val;
+      syncInputs('.p-dv-sync', val);
+      if(val.length === 1 && nomInp) { 
+        nomInp.focus(); 
+      }
+    });
+  }
+});
+
+qa('.p-nombre-sync').forEach(i => i.addEventListener('input', e => syncInputs('.p-nombre-sync', cleanTextoSiaper(e.target.value))));
+qa('.inst-cod-sync').forEach(i => i.addEventListener('input', e => syncInputs('.inst-cod-sync', e.target.value.trim())));
+qa('.inst-name-sync').forEach(i => i.addEventListener('input', e => syncInputs('.inst-name-sync', cleanTextoSiaper(e.target.value))));
+
+function fISO(iso) { 
+  if (!iso) return '';
+  const parts = iso.split('-');
+  if (parts.length === 3) return `${parts[2]}/${parts[1]}/${parts[0]}`;
+  return iso;
+}
+
+function getRadioVal(name) { 
+  const el = document.querySelector(`input[name="${name}"]:checked`); 
+  return el ? el.value : ''; 
+}
+
+const catalogoMotivos = {
+  '1': [['1', '1 - Trámites Personales'],['2', '2 - Trámites Médicos'],['3', '3 - Fallecimiento de Hijo o Cónyuge'],['4', '4 - Fallecimiento Hijo en Gestación o Padre/Madre'],['5', '5 - Trámites por Matrimonio'],['6', '6 - Nacimiento de Hijo o Adopción'],['7', '7 - Trámites por Familiar Enfermo'],['13', '13 - Otro (Requiere especificar en Col. S)'],['16', '16 - Interferiado']],
+  '3': [['-1', '-1 - Sin motivos (Obligatorio para Feriado Legal)']],
+  '9': [['-1', '-1 - Sin motivos (Obligatorio Deportistas)']],
+  '10': [['8', '8 - Por Motivos Particulares'],['9', '9 - Por Permanencia en el Extranjero'],['10', '10 - Becas'],['13', '13 - Otro']],
+  '11': [['-1', '-1 - Sin motivos (Obligatorio Gremiales)']],
+  '12': [['11', '11 - Trabajos Extraordinarios tras Jornada'],['12', '12 - Trabajos Nocturnos o en Días Sáb/Dom/Festivos'],['15', '15 - Asistencia Cursos Capacitación Fuera de Jornada']],
+  '13': [['-1', '-1 - Sin motivos (Obligatorio Postnatal)']]
+};
+
+$('p-tipoInfo').addEventListener('change', (e) => {
+  const v = e.target.value;
+  const opts = catalogoMotivos[v] || [['-1','-1 - Sin motivos']];
+  $('p-motivo').innerHTML = opts.map(([val,lbl])=>`<option value="${val}">${lbl}</option>`).join('');
+  
+  const aplicaTotalDias = (v === '1' || v === '12');
+  $('wrap-totalDias').classList.toggle('show', aplicaTotalDias);
+  $('notice-feriado-vacio').classList.toggle('hidden', v !== '3');
+  if (!aplicaTotalDias) $('p-totalDias').value = ''; 
+
+  $('wrap-deporte').classList.toggle('show', v === '9');
+  $('wrap-gremial').classList.toggle('show', ['11','12'].includes(v));
+  $('wrap-meses').classList.toggle('show', v === '11');
+  $('wrap-postnatal').classList.toggle('show', v === '13');
+  $('wrap-otroMotivo').classList.toggle('show', $('p-motivo').value === '13');
+  validarActual();
+});
+
+$('p-motivo').addEventListener('change', (e) => { 
+  $('wrap-otroMotivo').classList.toggle('show', e.target.value === '13'); 
+  validarActual(); 
+});
+
+$('p-tipoInfo').dispatchEvent(new Event('change'));
+
+$('btnSugerirDias').addEventListener('click', () => {
+  const f1 = $('p-fDesde').value;
+  const f2 = $('p-fHasta').value;
+  if(!f1 || !f2){
+    showModal({ title: "Fechas requeridas", message: "Por favor selecciona primero la 'Fecha Desde' y la 'Fecha Hasta' para calcular los días hábiles.", icon: "📅" });
+    return;
+  }
+  let d = 0;
+  let curr = new Date(f1 + 'T00:00:00');
+  const end = new Date(f2 + 'T00:00:00');
+  if (curr > end) {
+    showModal({ title: "Inconsistencia de Fechas", message: "La 'Fecha Desde' no puede ser posterior a la 'Fecha Hasta'.", icon: "⚠️" });
+    return;
+  }
+  while(curr <= end){ 
+    const day = curr.getDay();
+    if(day !== 0 && day !== 6) d++; 
+    curr.setDate(curr.getDate() + 1); 
+  }
+  const codigoSugerido = Math.min(14, d * 2);
+  $('p-totalDias').value = String(codigoSugerido);
+  showToast(`Calculados ${d} día(s) hábil(es) → Código asignado: ${codigoSugerido}`);
+  validarActual();
+});
+
+$('l-dias').addEventListener('input', () => {
+  const fInit = $('l-fInicio').value;
+  const dias = parseInt($('l-dias').value, 10);
+  if(fInit && dias > 0) {
+    const d = new Date(fInit + 'T00:00:00'); 
+    d.setDate(d.getDate() + (dias - 1));
+    $('l-fTermino').value = d.toISOString().split('T')[0];
+  } else { 
+    $('l-fTermino').value = ''; 
+  }
+  validarActual();
+});
+$('l-fInicio').addEventListener('change', () => $('l-dias').dispatchEvent(new Event('input')));
+
+// FUNCIÓN GLOBAL para validar el formulario actual
+function validarActual() {
+  const missing = []; 
+  let formatOk = true;
+  const pref = currentTab.charAt(0);
+  const runInp = $(`${pref}-run`); 
+  const dvInp = $(`${pref}-dv`);
+  
+  if(runInp && dvInp) {
+    const run = runInp.value.trim();
+    const dv = dvInp.value.trim().toUpperCase();
+    const runOk = run.length >= 7 && !isNaN(run);
+    
+    if(!run) { missing.push('RUN del Funcionario'); runInp.classList.remove('invalid'); } 
+    else if(!runOk) { formatOk = false; runInp.classList.add('invalid'); } 
+    else { runInp.classList.remove('invalid'); }
+
+    if(runOk) {
+      const expectedDv = calcularDV(run);
+      const dvOk = dv === expectedDv;
+      if(!dv) { missing.push('Dígito Verificador (DV)'); dvInp.classList.remove('invalid'); } 
+      else if(!dvOk) { formatOk = false; dvInp.classList.add('invalid'); } 
+      else { dvInp.classList.remove('invalid'); }
+    }
+    if(!$(`${pref}-nombre`).value.trim()) missing.push('Nombre Completo');
+  }
+
+  if(currentTab === 'permisos') {
+    ['p-codServicio','p-servicio','p-tipoDoc','p-numDoc','p-fDoc','p-tipoInfo','p-motivo','p-fDesde','p-fHasta'].forEach(id => {
+      if(!$(id).value) missing.push(q(`label[for="${id}"]`) ? q(`label[for="${id}"]`).textContent.replace('*','').trim() : id);
+    });
+    if ($('p-fDesde').value && $('p-fHasta').value && ($('p-fDesde').value > $('p-fHasta').value)) {
+      formatOk = false; missing.push('Fecha Desde no puede ser posterior a Fecha Hasta');
+    }
+    const tInfo = $('p-tipoInfo').value;
+    if((tInfo === '1' || tInfo === '12') && !$('p-totalDias').value) missing.push('Total de Días (Código SIAPER)');
+    if(tInfo === '13' && !$('p-otroMotivo').value.trim()) missing.push('Detalle de "Otro" Motivo');
+    if(tInfo === '9' && !getRadioVal('p-certInde')) missing.push('Certificación IND (Deportista)');
+    if(['11','12'].includes(tInfo)) {
+      if(tInfo === '11' && !$('p-meses').value) missing.push('Meses Gremial');
+      if($('p-dias2').value === '') missing.push('Días Gremial/Descanso');
+      if($('p-horas2').value === '') missing.push('Horas Gremial/Descanso');
+      if($('p-minutos2').value === '') missing.push('Minutos Gremial/Descanso');
+    }
+    if(tInfo === '13') {
+      if(!getRadioVal('p-beneficiario')) missing.push('Beneficiario Postnatal');
+      if(!getRadioVal('p-reintegro')) missing.push('Reintegro Postnatal');
+      if($('p-semanasPost').value === '') missing.push('Semanas Postnatal');
+      if($('p-diasPost').value === '') missing.push('Días Postnatal');
+    }
+  } else if(currentTab === 'licencias') {
+    ['l-numLic','l-fEmision','l-tipo','l-fInicio','l-dias','l-caract','l-lugar','l-recup','l-invalidez'].forEach(id => {
+      if(!$(id).value) missing.push($(id).previousElementSibling.textContent.replace('*','').trim());
+    });
+  } else if(currentTab === 'calificaciones') {
+    ['c-codServicio','c-servicio','c-tipoDoc','c-numDoc','c-fDoc','c-lista','c-puntaje','c-fInicio','c-fTermino','c-tDocDesig','c-nDocDesig','c-fDocDesig','c-servDesig'].forEach(id => {
+      if(!$(id).value) missing.push($(id).previousElementSibling.textContent.replace('*','').trim());
+    });
+  }
+
+  const box = $('statusBox'); const list = $('missingList'); list.innerHTML = '';
+  if(missing.length === 0 && formatOk){
+    box.textContent = '✓ Registro válido y listo para incorporar.';
+    box.className = 'text-[0.85em] py-2 px-3 rounded mb-3 transition-colors bg-green-100 text-green-900 font-semibold border border-green-300';
+    $('btnAgregar').disabled = false;
+  } else {
+    box.textContent = formatOk ? `Faltan ${missing.length} campo(s) obligatorio(s)` : 'Por favor corrige los datos con error';
+    box.className = 'text-[0.85em] py-2 px-3 rounded mb-3 transition-colors bg-amber-100 text-amber-900 font-semibold border border-amber-300';
+    missing.forEach(m => list.innerHTML += `<li class="text-red-600 border-b border-dashed border-red-200 py-1 flex items-center gap-1.5"><span>•</span> <span>${m}</span></li>`);
+    $('btnAgregar').disabled = true;
+  }
+  const completion = $('completion-summary');
+  if (completion) {
+    completion.textContent = missing.length === 0 && formatOk
+      ? 'Revisión completada: puedes agregar este registro al lote.'
+      : `${missing.length} requisito(s) pendiente(s) antes de agregar la fila.`;
+  }
+  return missing.length === 0 && formatOk;
+}
+
+qa('form').forEach(f => { f.addEventListener('input', validarActual); f.addEventListener('change', validarActual); });
+
+// FUNCIÓN GLOBAL para cancelar la edición
+function cancelarEdicion() {
+  if(editIndex === -1) return;
+  editIndex = -1;
+  
+  if($('box-validacion')) $('box-validacion').classList.replace('bg-amber-50', 'bg-panel');
+  if($('title-validacion')) $('title-validacion').innerHTML = `Validación de la Fila`;
+  if($('lbl-btnAgregar')) $('lbl-btnAgregar').innerText = "Agregar Registro a Planilla";
+  
+  $('btnAgregar').classList.replace('bg-amber-600', 'bg-teal');
+  $('btnAgregar').classList.replace('hover:bg-amber-700', 'hover:bg-tealdark');
+  
+  if($('btnCancelarEdicion')) $('btnCancelarEdicion').classList.add('hidden');
+  if($('lbl-lote')) $('lbl-lote').classList.remove('hidden');
+  
+  $(`form-${currentTab}`).reset();
+  ['p', 'l', 'c'].forEach(pref => setLookupStatus(pref));
+  ultimoRutBuscado = '';
+  syncInputs('.inst-cod-sync', '483');
+  syncInputs('.inst-name-sync', 'MUNICIPALIDAD DE COQUIMBO');
+  $('p-codDep').value = '-1'; $('p-tipoInfo').value = '3'; $('p-tipoInfo').dispatchEvent(new Event('change'));
+  
+  renderMiniList(); 
+  validarActual();
+}
+
+if($('btnCancelarEdicion')) {
+  $('btnCancelarEdicion').addEventListener('click', cancelarEdicion);
+}
+
+function isoToInputDate(ddmmaaaa) {
+  if(!ddmmaaaa) return '';
+  const p = ddmmaaaa.split('/');
+  if(p.length === 3) return `${p[2]}-${p[1]}-${p[0]}`;
+  return ddmmaaaa;
+}
+
+// FUNCIÓN GLOBAL para cargar el modo edición
+function cargarParaEdicion(idx) {
+  const row = appData[currentTab][idx];
+  editIndex = idx;
+  
+  if($('box-validacion')) $('box-validacion').classList.replace('bg-panel', 'bg-amber-50');
+  if($('title-validacion')) $('title-validacion').innerHTML = `Modificando Registro #${idx + 1}`;
+  if($('lbl-btnAgregar')) $('lbl-btnAgregar').innerText = "Guardar Modificación";
+  
+  $('btnAgregar').classList.replace('bg-teal', 'bg-amber-600');
+  $('btnAgregar').classList.replace('hover:bg-tealdark', 'hover:bg-amber-700');
+  if($('btnCancelarEdicion')) $('btnCancelarEdicion').classList.remove('hidden');
+  if($('lbl-lote')) $('lbl-lote').classList.add('hidden');
+
+  if(currentTab === 'permisos') {
+    $('p-run').value = row[2]; $('p-dv').value = row[3]; $('p-nombre').value = row[4];
+    $('p-codServicio').value = row[5]; $('p-servicio').value = row[6];
+    $('p-codDep').value = row[7] === "-1" ? "-1" : row[7]; $('p-dependencia').value = row[8];
+    $('p-tipoDoc').value = row[9]; $('p-numDoc').value = row[10]; 
+    $('p-fDoc').value = isoToInputDate(row[11]);
+    $('p-tipoInfo').value = row[12]; $('p-tipoInfo').dispatchEvent(new Event('change'));
+    $('p-fDesde').value = isoToInputDate(row[13]); $('p-fHasta').value = isoToInputDate(row[14]);
+    $('p-comentario').value = row[15];
+    if(row[12] === '1' || row[12] === '12') $('p-totalDias').value = row[16];
+    $('p-motivo').value = row[17]; $('p-motivo').dispatchEvent(new Event('change'));
+    $('p-otroMotivo').value = row[18];
+    if(row[12] === '9') setRadioVal('p-certInde', row[19]);
+    if(row[12] === '11') $('p-meses').value = row[20];
+    if(['11','12'].includes(row[12])) { $('p-dias2').value = row[21]; $('p-horas2').value = row[22]; $('p-minutos2').value = row[23]; }
+    if(row[12] === '13') { setRadioVal('p-beneficiario', row[24]); setRadioVal('p-reintegro', row[25]); $('p-semanasPost').value = row[26]; $('p-diasPost').value = row[27]; }
+  } 
+  else if(currentTab === 'licencias') {
+    $('l-run').value = row[2]; $('l-dv').value = row[3]; $('l-nombre').value = row[4];
+    $('l-numLic').value = row[5]; $('l-fEmision').value = isoToInputDate(row[6]); $('l-fInicio').value = isoToInputDate(row[7]);
+    $('l-dias').value = row[8]; $('l-fTermino').value = isoToInputDate(row[9]); $('l-tipo').value = row[10];
+    $('l-caract').value = row[11]; $('l-lugar').value = row[12]; $('l-recup').value = row[13]; $('l-invalidez').value = row[14];
+  } 
+  else if(currentTab === 'calificaciones') {
+    $('c-run').value = row[2]; $('c-dv').value = row[3]; $('c-nombre').value = row[4];
+    $('c-codServicio').value = row[5]; $('c-servicio').value = row[6]; $('c-codDep').value = row[7] === "-1" ? "-1" : row[7]; $('c-dependencia').value = row[8];
+    $('c-tipoDoc').value = row[9]; $('c-numDoc').value = row[10]; $('c-fDoc').value = isoToInputDate(row[11]);
+    $('c-lista').value = row[12]; $('c-puntaje').value = row[14]; $('c-fInicio').value = isoToInputDate(row[15]); $('c-fTermino').value = isoToInputDate(row[16]);
+    $('c-obs').value = row[17]; $('c-tDocDesig').value = row[18]; $('c-nDocDesig').value = row[19]; $('c-fDocDesig').value = isoToInputDate(row[20]); $('c-servDesig').value = row[21];
+  }
+  
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+  renderMiniList(); 
+  validarActual();
+}
+
+$('btnAgregar').addEventListener('click', () => {
+  if(!validarActual()) return;
+  
+  let newRow = [];
+
+  if(currentTab === 'permisos') {
+    const tInfo = $('p-tipoInfo').value;
+    const valorTotalDias = (tInfo === '1' || tInfo === '12') ? $('p-totalDias').value : '';
+    
+    const pCodDep = $('p-codDep').value.trim() || "-1";
+    const pDepNombre = pCodDep === "-1" ? "" : cleanTextoSiaper($('p-dependencia').value.trim());
+
+    newRow = [
+      "", "1", $('p-run').value.trim(), $('p-dv').value.trim().toUpperCase(), cleanTextoSiaper($('p-nombre').value.trim()), 
+      $('p-codServicio').value.trim(), cleanTextoSiaper($('p-servicio').value.trim()), pCodDep, 
+      pDepNombre, $('p-tipoDoc').value, $('p-numDoc').value.trim(), fISO($('p-fDoc').value), 
+      tInfo, fISO($('p-fDesde').value), fISO($('p-fHasta').value), cleanTextoSiaper($('p-comentario').value.trim()), 
+      valorTotalDias, $('p-motivo').value, cleanTextoSiaper($('p-otroMotivo').value.trim()), (tInfo === '9' ? getRadioVal('p-certInde') : ''), 
+      (tInfo === '11' ? $('p-meses').value : ''), (['11','12'].includes(tInfo) ? $('p-dias2').value : ''), 
+      (['11','12'].includes(tInfo) ? $('p-horas2').value : ''), (['11','12'].includes(tInfo) ? $('p-minutos2').value : ''), 
+      (tInfo === '13' ? getRadioVal('p-beneficiario') : ''), (tInfo === '13' ? getRadioVal('p-reintegro') : ''), 
+      (tInfo === '13' ? $('p-semanasPost').value : ''), (tInfo === '13' ? $('p-diasPost').value : '')
+    ];
+
+  } else if(currentTab === 'licencias') {
+    newRow = [
+      "", "1", $('l-run').value.trim(), $('l-dv').value.trim().toUpperCase(), cleanTextoSiaper($('l-nombre').value.trim()), 
+      $('l-numLic').value.trim(), fISO($('l-fEmision').value), fISO($('l-fInicio').value), $('l-dias').value,
+      fISO($('l-fTermino').value), $('l-tipo').value, $('l-caract').value, $('l-lugar').value, $('l-recup').value, $('l-invalidez').value
+    ];
+
+  } else if(currentTab === 'calificaciones') {
+    const cCodDep = $('c-codDep').value.trim() || "-1";
+    const cDepNombre = cCodDep === "-1" ? "" : cleanTextoSiaper($('c-dependencia').value.trim());
+
+    newRow = [
+      "", "1", $('c-run').value.trim(), $('c-dv').value.trim().toUpperCase(), cleanTextoSiaper($('c-nombre').value.trim()), 
+      $('c-codServicio').value.trim(), cleanTextoSiaper($('c-servicio').value.trim()), cCodDep, cDepNombre,
+      $('c-tipoDoc').value, $('c-numDoc').value.trim(), fISO($('c-fDoc').value), $('c-lista').value, "", $('c-puntaje').value, 
+      fISO($('c-fInicio').value), fISO($('c-fTermino').value), cleanTextoSiaper($('c-obs').value.trim()), $('c-tDocDesig').value, 
+      $('c-nDocDesig').value.trim(), fISO($('c-fDocDesig').value), cleanTextoSiaper($('c-servDesig').value.trim())
+    ];
+  }
+
+  if (editIndex !== -1) {
+    appData[currentTab][editIndex] = newRow;
+    showToast(`Registro #${editIndex + 1} actualizado exitosamente.`, '💾');
+    cancelarEdicion();
+  } else {
+    appData[currentTab].push(newRow);
+    showToast(`Funcionario agregado correctamente.`);
+
+    if($('chk-mantener') && $('chk-mantener').checked) {
+      const pref = currentTab.charAt(0);
+      $(`${pref}-run`).value = ''; 
+      $(`${pref}-dv`).value = ''; 
+      $(`${pref}-nombre`).value = '';
+      
+      ultimoRutBuscado = ''; 
+
+      if(currentTab === 'permisos') {
+        $('p-fDesde').value = ''; $('p-fHasta').value = ''; $('p-totalDias').value = ''; $('p-comentario').value = ''; $('p-otroMotivo').value = '';
+        $('p-dias2').value = '0'; $('p-horas2').value = '0'; $('p-minutos2').value = '0';
+      } else if(currentTab === 'licencias') {
+        $('l-numLic').value = ''; $('l-dias').value = ''; $('l-fInicio').value = ''; $('l-fTermino').value = ''; 
+      } else if(currentTab === 'calificaciones') {
+        $('c-puntaje').value = ''; $('c-obs').value = '';
+      }
+
+      $(`${pref}-run`).focus();
+    } else {
+      $(`form-${currentTab}`).reset();
+      ultimoRutBuscado = '';
+      syncInputs('.inst-cod-sync', '483');
+      syncInputs('.inst-name-sync', 'MUNICIPALIDAD DE COQUIMBO');
+      $('p-codDep').value = '-1';
+      $('p-tipoInfo').value = '3';
+      $('p-tipoInfo').dispatchEvent(new Event('change'));
+    }
+  }
+
+  renderMiniList(); 
+  validarActual();
+});
+
+if($('search-records')) {
+  $('search-records').addEventListener('input', renderMiniList);
+}
+
+// FUNCIÓN GLOBAL para remover fila
+function removeRow(idx, event) { 
+  if(event) event.stopPropagation(); 
+  appData[currentTab].splice(idx, 1); 
+  if (editIndex === idx) cancelarEdicion(); 
+  renderMiniList(); 
+  validarActual();
+  showToast('Registro eliminado.', '🗑️');
+}
+
+// FUNCIÓN GLOBAL para pintar la lista
+function renderMiniList() {
+  const list = $('mini-extract-list'); 
+  const data = appData[currentTab];
+  const searchEl = $('search-records');
+  const searchTerm = searchEl ? searchEl.value.toLowerCase().trim() : '';
+  
+  $('lbl-count').textContent = data.length;
+
+  // Llama al sistema de autoguardado si existe
+  if (typeof triggerAutoSave === 'function') {
+      triggerAutoSave(appData, currentTab);
+  }
+
+  if(data.length === 0) { 
+    list.innerHTML = `<div class="text-center text-inksoft italic py-8 text-[0.85em]">No hay registros agregados todavía.<br>Completa el formulario y presiona «Agregar».</div>`; 
+    return; 
+  }
+
+  const filteredData = data.map((row, idx) => ({row, idx})).filter(item => {
+    const textToSearch = `${item.idx+1} ${item.row[2]} ${item.row[3]} ${item.row[4]} ${item.row[10] || ''}`.toLowerCase();
+    return textToSearch.includes(searchTerm);
+  });
+
+  if(filteredData.length === 0) {
+    list.innerHTML = `<div class="text-center text-inksoft italic py-4 text-[0.85em]">No hay coincidencias en tu búsqueda.</div>`; 
+    return;
+  }
+
+  list.innerHTML = filteredData.map(({row, idx}) => {
+    let detalleExtra = '';
+    if(currentTab === 'permisos') {
+      const info = row[12] === '3' ? 'Feriado Legal' : row[12] === '1' ? 'Con Goce' : `Tipo ${row[12]}`;
+      const dias = row[16] ? `(Cód Días: ${row[16]})` : '(Días: vacío)';
+      detalleExtra = `<span class="text-[0.85em] text-inksoft">${info} ${dias} | ${row[13]} al ${row[14]}</span>`;
+    } else if(currentTab === 'licencias') {
+      detalleExtra = `<span class="text-[0.85em] text-inksoft">Lic: ${row[5]} | ${row[8]} días</span>`;
+    } else {
+      detalleExtra = `<span class="text-[0.85em] text-inksoft">Lista: ${row[12]} | Pts: ${row[14]}</span>`;
+    }
+
+    return `
+      <div class="flex justify-between items-center py-2 px-2.5 bg-white border ${editIndex === idx ? 'border-amber-500 bg-amber-50' : 'border-line'} rounded hover:border-teal hover:bg-teal/5 transition-colors text-[0.82em] shadow-2xs cursor-pointer group" onclick="cargarParaEdicion(${idx})" title="Clic para editar este registro">
+        <div class="flex flex-col truncate pr-2">
+          <div class="flex gap-2 items-center">
+            <span class="font-bold text-teal w-8 text-center rounded bg-panel shrink-0 group-hover:bg-teal group-hover:text-white transition-colors">#${idx+1}</span>
+            <span class="text-ink font-bold font-mono">${row[2]}-${row[3]}</span>
+            <span class="truncate text-ink font-medium">${row[4]}</span>
+          </div>
+          <div class="pl-10 text-xs text-inksoft">${detalleExtra}</div>
+        </div>
+        <button type="button" title="Eliminar este registro" class="text-red-400 hover:text-red-600 font-bold px-2 py-1 text-base shrink-0 transition-colors z-10 relative" onclick="removeRow(${idx}, event)">&times;</button>
+      </div>
+    `;
+  }).join('');
+
+  if(!searchTerm) list.scrollTop = list.scrollHeight;
+}
+
+$('btnLimpiar').addEventListener('click', () => { 
+  showModal({
+    title: "¿Limpiar formulario?",
+    message: "¿Deseas restablecer todos los campos del formulario actual?",
+    showCancel: true,
+    icon: "🧹",
+    onConfirm: () => {
+      cancelarEdicion();
+      showToast('Formulario restablecido.');
+    }
+  });
+});
+
+$('btnVaciar').addEventListener('click', () => { 
+  if(appData[currentTab].length === 0) return;
+  showModal({
+    title: "¿Vaciar registros?",
+    message: `Se eliminarán los ${appData[currentTab].length} registros acumulados en el módulo ${currentTab}. Esta acción no se puede deshacer.`,
+    showCancel: true,
+    icon: "⚠️",
+    onConfirm: () => {
+      appData[currentTab] = []; 
+      cancelarEdicion();
+      renderMiniList();
+      showToast('Se vaciaron todos los registros.');
+    }
+  });
+});
+
+// ==========================================
+// EXPORTACIÓN Y GENERACIÓN ESTRICTA DE CSV
+// ==========================================
+$('btnExportar').addEventListener('click', () => {
+  const data = appData[currentTab];
+  if(data.length === 0){ 
+    showModal({ title: "Sin registros", message: "No hay casos agregados para exportar. Por favor incorpora al menos un funcionario.", icon: "ℹ️" });
+    return; 
+  }
+
+  const exportarCSV = () => {
+  
+  let header1 = [], header2 = [];
+  if (currentTab === 'permisos') {
+    header1 = ["5", "0", "Version 1.0", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""];
+    header2 = ["", "0", "RUN", "DV", "NOMBRE", "COD SERVICIO", "SERVICIO", "COD DEPENDENCIA", "DEPENDENCIA", "TIPO", "NUMERO", "FECHA", "Tipo de Información", "Fecha desde", "Fecha Hasta", "Comentario", "Total de Días", "Motivo", "Otro Motivo", "¿Cuenta con la Certificación del Instituto Nacional del Deporte?", "Tiempo (Meses) Efectivo de Permiso Gremial", "Tiempo (Días) Efectivo de Permiso Gremial", "Tiempo (Horas) Efectivo de Permiso Gremial", "Tiempo (Minutos) Efectivo de Permiso Gremial", "beneficiario del permiso postnatal parental", "con reintegro laboral 1/2 jornada?", "semana postnatal", "dias postnatal"];
+  } else if (currentTab === 'licencias') {
+    header1 = ["7", "0", "Version 1.0", "", "", "", "", "", "", "", "", "", "", "", ""];
+    header2 = ["", "0", "RUN", "DV", "NOMBRE", "NUMERO LICENCIA", "FECHA EMISION LICENCIA", "FECHA INCIO REPOSO", "NUMERO DIAS DE LICENCIA", "FECHA TERMINO REPOSO", "TIPO LICENCIA", "CARACTERISTICAS DEL REPOSO", "LUGAR DE REPOSO", "RECUPERABILIDAD LABORAL", "INICIO TRAMITE INVALIDEZ"];
+  } else if (currentTab === 'calificaciones') {
+    header1 = ["1", "0", "Version 1.0", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""];
+    header2 = ["", "0", "RUN", "DV", "NOMBRE", "COD SERVICIO", "SERVICIO", "COD DEP", "DEPENDENCIA", "TIPO", "NUMERO", "FECHA", "LISTA", "", "PUNTAJE", "FECHA INICIO", "FECHA TERMINO", "OBSERVACIONES", "TIPODOCDESIGNACION", "NUMERODOCDESIGNACION", "FECHADOCDESIGNACION", "SERVICIODOCDESIG"];
+  }
+
+  const fullRows = [header1, header2, ...data];
+
+  const datosJSON = JSON.stringify({
+    modulo: currentTab,
+    cantidadRegistros: data.length,
+    datos: data
+  });
+  
+  SiaperApi.guardarEmision(
+    datosJSON,
+    () => {},
+    (err) => console.error('Error guardando en la hoja de Emisiones:', err)
+  );
+
+  // Formateo estricto del contenido separado por comas
+  const csvContent = fullRows.map((row, rIdx) => {
+    return row.map((val) => {
+      let str = String(val ?? '');
+      if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+        str = `"${str.replace(/"/g, '""')}"`;
+      }
+      return str;
+    }).join(','); 
+  }).join('\r\n');
+  
+  // Excel en configuraciones regionales que usan ";" no detecta por sí solo
+  // los CSV separados por comas. La directiva `sep=,` conserva la separación
+  // oficial por comas y hace que Excel abra cada campo en su propia columna.
+  // El BOM UTF-8 evita caracteres dañados, por ejemplo "Información".
+  const excelCsvContent = `\uFEFFsep=,\r\n${csvContent}`;
+  const blob = new Blob([excelCsvContent], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a'); 
+  
+  let docNum = 'LOTE';
+  if(currentTab === 'permisos' && $('p-numDoc').value) docNum = $('p-numDoc').value.trim();
+  if(currentTab === 'licencias' && $('l-numLic').value) docNum = $('l-numLic').value.trim();
+  if(currentTab === 'calificaciones' && $('c-numDoc').value) docNum = $('c-numDoc').value.trim();
+
+  link.href = url; 
+  link.download = `Carga_Masiva_${currentTab.toUpperCase()}_(${docNum}).csv`; 
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+
+  showToast(`Archivo CSV de ${currentTab} descargado con éxito.`, '📥');
+  };
+
+  const documento = currentTab === 'licencias'
+    ? ($('l-numLic').value.trim() || 'sin número')
+    : (currentTab === 'permisos' ? $('p-numDoc').value.trim() : $('c-numDoc').value.trim()) || 'sin número';
+  showModal({
+    title: 'Revisar descarga',
+    message: `Se generará el CSV oficial de ${currentTab} con ${data.length} registro(s). Documento: ${documento}. También quedará una copia en el historial.`,
+    icon: '📋',
+    showCancel: true,
+    onConfirm: exportarCSV
+  });
+});
+
+// Inicialización
+validarActual();
+</script>

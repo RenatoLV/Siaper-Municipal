@@ -1,0 +1,768 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Plataforma Cargas Masivas — SIAPER RE</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+  tailwind.config = {
+    theme: {
+      extend: {
+        colors: {
+          paper: 'var(--bg-color)',
+          panel: 'var(--panel-bg)',
+          ink: 'var(--text-color)',
+          inksoft: 'var(--text-muted)',
+          line: 'var(--border-color)',
+          linesoft: 'var(--border-soft)',
+          teal: 'var(--primary)',
+          tealdark: 'var(--primary-hover)',
+        }
+      }
+    }
+  }
+</script>
+<style type="text/tailwindcss">
+  :root {
+    --bg-color: #EEF0EA;
+    --panel-bg: #F8F9F5;
+    --text-color: #1C2B29;
+    --text-muted: #4C5C58;
+    --border-color: #CBD1C4;
+    --border-soft: #DEE2D7;
+    --primary: #2B6E62;
+    --primary-hover: #1E4F46;
+    font-size: 15px;
+  }
+
+  /* Modo Alto Contraste */
+  body.a11y-high-contrast {
+    --bg-color: #121212;
+    --panel-bg: #000000;
+    --text-color: #FFFF00;
+    --text-muted: #E0E0E0;
+    --border-color: #FFFF00;
+    --border-soft: #444444;
+    --primary: #FFFF00;
+    --primary-hover: #CCCC00;
+  }
+  body.a11y-high-contrast .input-base, 
+  body.a11y-high-contrast select { 
+    background: #222 !important; 
+    color: #FFF !important; 
+    border-color: #FFFF00 !important; 
+  }
+  body.a11y-high-contrast .btn-primary { 
+    color: #000 !important; 
+    background-color: #FFFF00 !important; 
+  }
+
+  /* Opciones de Tipografía y Lectura */
+  body.a11y-dyslexia, body.a11y-dyslexia input, body.a11y-dyslexia select, body.a11y-dyslexia button { 
+    font-family: 'Comic Sans MS', 'Arial', sans-serif !important; 
+  }
+  body.a11y-spacing { letter-spacing: 0.06em !important; word-spacing: 0.1em !important; }
+  body.a11y-line-height { line-height: 1.8 !important; }
+  body.a11y-bold * { font-weight: 700 !important; }
+  
+  /* Puntero Gigante */
+  body.a11y-giant-cursor, body.a11y-giant-cursor * {
+    cursor: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24"><path fill="black" stroke="white" stroke-width="1.5" d="M5.5 2L17.5 13.5H12L15 20.5L11.5 22L8.5 15L3.5 19V2Z"/></svg>') 5 2, auto !important;
+  }
+
+  @layer base {
+    body { 
+      @apply bg-paper text-ink transition-colors duration-200 antialiased; 
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; 
+    }
+  }
+
+  @layer components {
+    .input-base {
+      @apply w-full text-[0.93em] py-2 px-3 border border-line rounded bg-white text-ink transition-colors focus:outline-none focus:ring-2 focus:ring-teal focus:border-transparent;
+    }
+    .btn-primary {
+      @apply bg-teal text-white font-semibold py-2.5 px-4 rounded shadow-sm hover:bg-tealdark transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer;
+    }
+    .btn-ghost {
+      @apply bg-transparent border border-line text-ink font-semibold py-2 px-4 rounded hover:border-ink hover:bg-black/5 transition-colors cursor-pointer;
+    }
+    .btn-danger {
+      @apply bg-red-600 text-white font-semibold py-2 px-4 rounded hover:bg-red-700 transition-colors cursor-pointer;
+    }
+    .tab-btn {
+      @apply py-3 px-5 text-[1em] font-semibold text-inksoft border-b-[3px] border-transparent hover:text-teal transition-colors cursor-pointer whitespace-nowrap;
+    }
+    .tab-btn.active { @apply border-teal text-teal; }
+  }
+
+  @layer utilities {
+    .cond-wrap { @apply max-h-0 opacity-0 overflow-hidden transition-all duration-300 ease-in-out; }
+    .cond-wrap.show { @apply max-h-[1400px] opacity-100 overflow-visible mt-4; }
+    .invalid { @apply border-red-600 focus:ring-red-600 focus:border-red-600 !important; background-color: #FEF2F2 !important; }
+    body.a11y-high-contrast .invalid { background-color: #450A0A !important; }
+  }
+
+  #a11y-panel { transform: translateX(-100%); transition: transform 0.3s ease-in-out; }
+  #a11y-panel.open { transform: translateX(0); }
+</style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+<button id="btn-history-toggle" class="fixed bottom-[5.5rem] left-6 z-50 bg-blue-600 text-white w-13 h-13 p-3 rounded-full shadow-xl flex items-center justify-center text-2xl hover:scale-105 transition-transform" title="Recuperar Emisiones Guardadas">
+  📂
+</button>
+
+<button id="btn-a11y-toggle" class="fixed bottom-6 left-6 z-50 bg-teal text-white w-13 h-13 p-3 rounded-full shadow-xl flex items-center justify-center text-2xl hover:scale-105 transition-transform" title="Menú de Accesibilidad">
+  ♿
+</button>
+
+<div id="history-panel" class="fixed top-0 left-0 h-full w-80 max-w-[85vw] bg-panel border-r border-line shadow-2xl z-[100] p-5 overflow-y-auto flex flex-col gap-4" style="transform: translateX(-100%); transition: transform 0.3s ease-in-out;">
+  <div class="flex justify-between items-center border-b border-line pb-3 mt-2">
+    <h2 class="text-lg font-bold text-ink flex items-center gap-2">📂 Progreso</h2>
+    <button id="btn-history-close" class="text-inksoft hover:text-red-500 text-3xl font-bold leading-none">&times;</button>
+  </div>
+  
+  <p class="text-[0.8em] text-inksoft leading-tight">Guarda tu trabajo actual en la nube o recupera un lote anterior.</p>
+  
+  <!-- NUEVA CAJA DE RECUPERACIÓN LOCAL -->
+  <div id="local-recovery-box" class="hidden flex-col gap-2 p-3 bg-amber-50 border border-amber-300 rounded shadow-sm animate-pulse mt-1">
+     <div class="text-[0.8em] text-amber-900 font-bold flex items-center gap-1"><span>⚠️</span> <span>Recuperación Automática</span></div>
+     <div class="text-[0.75em] text-amber-800 leading-tight">Se detectó progreso sin guardar en tu navegador de una sesión anterior.</div>
+     <div class="flex gap-2">
+        <button id="btn-restore-local" class="flex-1 bg-amber-500 hover:bg-amber-600 text-white font-bold py-1.5 px-2 rounded text-xs transition-colors">
+           Recuperar Datos
+        </button>
+        <button id="btn-discard-local" class="bg-transparent border border-amber-400 text-amber-700 hover:bg-amber-100 font-bold py-1.5 px-2 rounded text-xs transition-colors">
+           Descartar
+        </button>
+     </div>
+  </div>
+
+  <button id="btn-manual-save" class="btn-primary w-full text-[0.85em] flex justify-center items-center gap-2 bg-emerald-600 hover:bg-emerald-700 shadow-md mt-1">
+    <span>☁️</span> Guardar Progreso en Nube
+  </button>
+
+  <hr class="border-linesoft my-1">
+  
+  <div class="flex items-center justify-between gap-2">
+    <h3 class="font-bold text-[0.85em] text-inksoft uppercase tracking-wide">Lotes en la nube</h3>
+    <span id="history-result-count" class="hidden text-[0.7em] font-medium text-inksoft" aria-live="polite"></span>
+  </div>
+  <div class="relative">
+    <span class="absolute left-3 top-1/2 -translate-y-1/2 text-sm" aria-hidden="true">🔍</span>
+    <input id="history-search" type="search" autocomplete="off" placeholder="Buscar decreto, licencia o número..." aria-label="Buscar lotes guardados" class="w-full rounded border border-line bg-white py-2 pl-9 pr-3 text-[0.8em] text-ink placeholder:text-inksoft focus:border-teal focus:outline-none focus:ring-2 focus:ring-teal/20">
+  </div>
+  <div id="history-list" class="flex flex-col gap-3 mt-1">
+     <div class="text-center text-sm text-inksoft py-4">Cargando historial...</div>
+  </div>
+</div>
+
+<div id="a11y-panel" class="fixed top-0 left-0 h-full w-80 max-w-[85vw] bg-panel border-r border-line shadow-2xl z-[100] p-5 overflow-y-auto flex flex-col gap-6">
+  <div class="flex justify-between items-center border-b border-line pb-3 mt-2">
+    <h2 class="text-lg font-bold text-ink flex items-center gap-2">♿ Herramientas Visuales</h2>
+    <button id="btn-a11y-close" class="text-inksoft hover:text-red-500 text-3xl font-bold leading-none">&times;</button>
+  </div>
+  
+  <div>
+    <p class="text-xs font-bold uppercase tracking-wider text-inksoft mb-2">Tamaño de texto</p>
+    <div class="flex items-center justify-between bg-white border border-line rounded p-2">
+      <button class="px-3 py-1 font-bold text-lg hover:bg-gray-100 rounded text-ink transition-colors" onclick="changeFontSize(-1)">A-</button>
+      <span id="lbl-fontsize" class="font-bold text-ink">100%</span>
+      <button class="px-3 py-1 font-bold text-lg hover:bg-gray-100 rounded text-ink transition-colors" onclick="changeFontSize(1)">A+</button>
+    </div>
+  </div>
+
+  <div class="grid grid-cols-2 gap-3">
+    <button class="btn-ghost flex flex-col items-center p-3 text-xs" onclick="document.body.classList.toggle('a11y-dyslexia')">
+      <span class="text-lg mb-1 font-bold">A</span> Fuente Legible
+    </button>
+    <button class="btn-ghost flex flex-col items-center p-3 text-xs" onclick="document.body.classList.toggle('a11y-bold')">
+      <span class="text-lg mb-1 font-bold">B</span> Texto Grueso
+    </button>
+    <button class="btn-ghost flex flex-col items-center p-3 text-xs" onclick="document.body.classList.toggle('a11y-spacing')">
+      <span class="text-lg mb-1 font-bold">↔</span> Espaciado
+    </button>
+    <button class="btn-ghost flex flex-col items-center p-3 text-xs" onclick="document.body.classList.toggle('a11y-line-height')">
+      <span class="text-lg mb-1 font-bold">↕</span> Interlineado
+    </button>
+  </div>
+
+  <div class="border-t border-line pt-4 flex flex-col gap-2">
+    <button class="w-full btn-ghost py-2.5 flex justify-center items-center gap-2 text-xs" onclick="document.body.classList.toggle('a11y-giant-cursor')">
+      ↖ Puntero Grande
+    </button>
+    <button class="w-full btn-ghost py-2.5 flex justify-center items-center gap-2 text-xs" onclick="document.body.classList.toggle('a11y-high-contrast')">
+      🌓 Contraste Alto
+    </button>
+  </div>
+</div>
+
+<div id="app-modal" class="fixed inset-0 bg-black/50 z-[200] hidden flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="modal-title" aria-describedby="modal-message">
+  <div class="bg-white rounded-lg shadow-2xl max-w-md w-full p-5 border border-line" tabindex="-1">
+    <div class="flex items-center gap-3 mb-3">
+      <span id="modal-icon" class="text-2xl">ℹ️</span>
+      <h3 id="modal-title" class="font-bold text-lg text-ink">Aviso</h3>
+    </div>
+    <p id="modal-message" class="text-sm text-inksoft mb-5 leading-relaxed"></p>
+    <div class="flex justify-end gap-3" id="modal-actions">
+      <button id="modal-btn-cancel" class="btn-ghost text-xs hidden">Cancelar</button>
+      <button id="modal-btn-confirm" class="btn-primary text-xs">Entendido</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast-notify" class="fixed bottom-6 right-6 z-[150] max-w-sm bg-ink text-white text-xs px-4 py-3 rounded shadow-xl transform translate-y-24 opacity-0 transition-all duration-300 flex items-center gap-2">
+  <span id="toast-icon">✓</span>
+  <span id="toast-text">Acción completada</span>
+</div>
+
+<div class="max-w-[1360px] w-full mx-auto py-5 px-4 lg:py-7 lg:px-6 flex-1">
+
+  <header class="border-b border-line mb-6 pb-2">
+    <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3 mb-4">
+      <div>
+        <h1 class="font-serif font-bold text-[1.9em] tracking-tight text-ink m-0">Generador de Cargas Masivas SIAPER RE</h1>
+        <p class="text-inksoft text-[0.88em] mt-1">
+          Validado con el manual oficial de Contraloría General de la República para <strong>Permisos y Feriados</strong>, <strong>Licencias</strong> y <strong>Calificaciones</strong>.
+        </p>
+      </div>
+      <div class="flex items-center gap-2 text-xs bg-panel border border-line px-3 py-2 rounded self-start md:self-auto">
+        <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
+        <span class="font-medium text-ink">Estructura CSV oficial activa</span>
+      </div>
+    </div>
+    
+    <div class="flex gap-2 lg:gap-4 overflow-x-auto pb-1 scrollbar-hide border-b border-linesoft">
+      <button class="tab-btn active" data-tab="permisos">Permisos y Feriados (Cod. 5)</button>
+      <button class="tab-btn" data-tab="licencias">Licencias Médicas (Cod. 7)</button>
+      <button class="tab-btn" data-tab="calificaciones">Calificaciones (Cod. 1)</button>
+    </div>
+  </header>
+
+  <div class="grid grid-cols-1 lg:grid-cols-[1fr_390px] gap-6 lg:gap-8 items-start">
+    
+    <!-- MANTENEMOS TUS FORMULARIOS EXACTAMENTE IGUAL -->
+    <div id="forms-container" class="relative">
+      
+      <!-- TAB 1: PERMISOS Y FERIADOS -->
+      <form id="form-permisos" class="tab-content" novalidate>
+        <fieldset class="border border-line rounded bg-panel p-4 lg:p-5 pt-3.5 mb-5 shadow-sm">
+          <legend class="font-serif text-[0.98em] px-2 text-tealdark font-bold">1. Identificación del Funcionario y Servicio Emisor</legend>
+          
+          <div class="grid grid-cols-1 sm:grid-cols-4 gap-4 mt-2">
+            <div class="sm:col-span-1">
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">RUN (sin puntos ni guion) *</label>
+              <input id="p-run" type="text" inputmode="numeric" placeholder="13761413" class="input-base p-run-sync">
+              <div class="text-[0.72em] text-red-600 mt-1 hidden font-medium err-run"></div>
+            </div>
+            <div class="sm:col-span-1">
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">DV *</label>
+              <input id="p-dv" type="text" maxlength="1" placeholder="8" class="input-base p-dv-sync uppercase font-bold text-center">
+              <div class="text-[0.72em] text-red-600 mt-1 hidden font-medium err-dv"></div>
+            </div>
+            <div class="sm:col-span-2">
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Nombre Completo (Alineado A-Z) *</label>
+              <input id="p-nombre" type="text" placeholder="JOSE LUIS LARRONDO SALAS" class="input-base p-nombre-sync uppercase">
+              <p id="p-lookup-status" class="text-[0.72em] mt-1 min-h-4 text-inksoft" aria-live="polite"></p>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4 pt-3 border-t border-linesoft">
+            <div>
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Cód. Servicio / Nombre Servicio *</label>
+              <div class="flex gap-2">
+                <input id="p-codServicio" type="text" value="483" class="input-base w-1/3 inst-cod-sync font-mono text-center">
+                <input id="p-servicio" type="text" value="MUNICIPALIDAD DE COQUIMBO" class="input-base w-2/3 inst-name-sync uppercase">
+              </div>
+            </div>
+            <div>
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Cód. Dependencia / Nombre Dependencia</label>
+              <div class="flex gap-2">
+                <input id="p-codDep" type="text" value="-1" title="Si no posee dependencia emisora, ingrese -1" class="input-base w-1/3 font-mono text-center">
+                <input id="p-dependencia" type="text" placeholder="(Dejar vacío si no aplica)" class="input-base w-2/3 uppercase">
+              </div>
+              <p class="text-[0.72em] text-inksoft mt-1">Manual: Si no posee dependencia, Cód. es <code class="bg-gray-200 px-1 rounded">-1</code> y Nombre queda vacío.</p>
+            </div>
+          </div>
+        </fieldset>
+
+        <fieldset class="border border-line rounded bg-panel p-4 lg:p-5 pt-3.5 mb-5 shadow-sm">
+          <legend class="font-serif text-[0.98em] px-2 text-tealdark font-bold">2. Acto Administrativo (Decreto / Resolución)</legend>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-2">
+            <div>
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Tipo de Documento *</label>
+              <select id="p-tipoDoc" class="input-base font-medium">
+                <option value="DECRETO MUNICIPAL" selected>DECRETO MUNICIPAL</option>
+                <option value="DECRETO ALCALDICIO">DECRETO ALCALDICIO</option>
+                <option value="RESOLUCION MUNICIPAL">RESOLUCIÓN MUNICIPAL</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Número de Documento *</label>
+              <input id="p-numDoc" type="text" inputmode="numeric" placeholder="Ej: 905" class="input-base font-bold">
+            </div>
+            <div>
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Fecha del Documento *</label>
+              <input id="p-fDoc" type="date" class="input-base">
+            </div>
+          </div>
+          <div class="mt-2.5 p-2 bg-amber-50/80 border border-amber-200 rounded text-[0.76em] text-amber-900 flex items-start gap-2">
+            <span>⚠️</span>
+            <span><strong>Prevención Error 504:</strong> El tipo, número y fecha del decreto deben haber sido previamente registrados y emitidos en el módulo <em>Registro Electrónico</em> de SIAPER antes de cargar el archivo.</span>
+          </div>
+        </fieldset>
+
+        <fieldset class="border border-line rounded bg-panel p-4 lg:p-5 pt-3.5 mb-5 shadow-sm">
+          <legend class="font-serif text-[0.98em] px-2 text-tealdark font-bold">3. Tipo de Información, Motivo y Fechas</legend>
+          
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-2">
+            <div>
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Tipo de Información *</label>
+              <select id="p-tipoInfo" class="input-base font-bold text-teal">
+                <option value="">Seleccione el tipo...</option>
+                <option value="1">1 — Permiso con goce de remuneraciones</option>
+                <option value="3" selected>3 — Feriado Legal</option>
+                <option value="9">9 — Especial para Deportistas (Ley 19.712)</option>
+                <option value="10">10 — Permisos sin goce de remuneraciones</option>
+                <option value="11">11 — Permisos Gremiales</option>
+                <option value="12">12 — Descanso Complementario</option>
+                <option value="13">13 — Postnatal Parental</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Motivo Reglamentario *</label>
+              <select id="p-motivo" class="input-base"></select>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4">
+            <div>
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Fecha Desde (dd/mm/aaaa) *</label>
+              <input id="p-fDesde" type="date" class="input-base">
+            </div>
+            <div>
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Fecha Hasta (dd/mm/aaaa) *</label>
+              <input id="p-fHasta" type="date" class="input-base">
+            </div>
+          </div>
+
+          <div class="cond-wrap mt-4" id="wrap-totalDias">
+            <div class="p-3.5 bg-emerald-50/70 border border-emerald-200 rounded">
+              <div class="flex items-center justify-between gap-2 mb-1.5">
+                <label class="block text-[0.83em] font-bold text-emerald-950">Total de Días (Código SIAPER) *</label>
+                <span class="text-[0.7em] bg-emerald-200 text-emerald-900 px-2 py-0.5 rounded font-semibold">Exclusivo Tipos 1 y 12</span>
+              </div>
+              
+              <div class="flex flex-col sm:flex-row gap-2 items-start">
+                <select id="p-totalDias" class="input-base flex-1 bg-white font-medium">
+                  <option value="">Seleccionar código...</option>
+                  <option value="1">1 = 0.5 días (Medio día)</option>
+                  <option value="2">2 = 1 día hábil</option>
+                  <option value="3">3 = 1.5 días</option>
+                  <option value="4">4 = 2 días hábiles</option>
+                  <option value="5">5 = 2.5 días</option>
+                  <option value="6">6 = 3 días hábiles</option>
+                  <option value="7">7 = 3.5 días</option>
+                  <option value="8">8 = 4 días hábiles</option>
+                  <option value="9">9 = 4.5 días</option>
+                  <option value="10">10 = 5 días hábiles</option>
+                  <option value="11">11 = 5.5 días</option>
+                  <option value="12">12 = 6 días hábiles</option>
+                  <option value="13">13 = 6.5 días</option>
+                  <option value="14">14 = 7 días hábiles</option>
+                </select>
+                <button type="button" class="w-full sm:w-auto py-2 px-3 border border-teal text-teal bg-white font-semibold text-[0.85em] rounded hover:bg-teal hover:text-white transition-colors cursor-pointer shrink-0" id="btnSugerirDias">
+                  ⚡ Sugerir Días Hábiles
+                </button>
+              </div>
+              <p class="text-[0.72em] text-emerald-800 mt-2 leading-tight">
+                Regla SIAPER: Código = Días × 2 (Ejemplo: 2 días otorgados = código <strong>4</strong>).
+              </p>
+            </div>
+          </div>
+
+          <div id="notice-feriado-vacio" class="mt-4 p-3 bg-blue-50/80 border border-blue-200 rounded text-[0.78em] text-blue-950 flex items-start gap-2">
+            <span class="text-base">📌</span>
+            <div>
+              <strong>Regla Oficial SIAPER (Feriado Legal):</strong> Para el código 3 (Feriado legal), la columna <em>Total de Días</em> <strong>se exportará totalmente vacía</strong> en el CSV. Esto evita que el sistema te marque el <strong>Error 520</strong>.
+            </div>
+          </div>
+          
+          <div class="cond-wrap mt-4" id="wrap-otroMotivo">
+            <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Descripción de "Otro" Motivo *</label>
+            <input id="p-otroMotivo" type="text" class="input-base uppercase" placeholder="Detalla el motivo según el acto administrativo...">
+          </div>
+
+          <div class="mt-4">
+            <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Comentario (Columna P - Opcional)</label>
+            <input id="p-comentario" type="text" class="input-base" placeholder="Observación complementaria si corresponde">
+          </div>
+        </fieldset>
+
+        <fieldset class="cond-wrap border border-line rounded bg-panel p-4 lg:p-5 pt-3.5 mb-5 shadow-sm" id="wrap-deporte">
+          <legend class="font-serif text-[0.98em] px-2 text-tealdark font-bold">4. Certificación Deportista (Ley 19.712)</legend>
+          <label class="block text-[0.83em] font-semibold text-inksoft mb-2">¿Cuenta con certificación del Instituto Nacional del Deporte? *</label>
+          <div class="flex gap-6">
+            <label class="cursor-pointer flex items-center gap-1.5 text-sm font-medium"><input type="radio" name="p-certInde" value="1"> Sí (1)</label>
+            <label class="cursor-pointer flex items-center gap-1.5 text-sm font-medium"><input type="radio" name="p-certInde" value="0"> No (0)</label>
+          </div>
+        </fieldset>
+
+        <fieldset class="cond-wrap border border-line rounded bg-panel p-4 lg:p-5 pt-3.5 mb-5 shadow-sm" id="wrap-gremial">
+          <legend class="font-serif text-[0.98em] px-2 text-tealdark font-bold">4. Detalle de Tiempo (Gremial / Descanso Complementario)</legend>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-2">
+            <div class="cond-wrap col-span-2 sm:col-span-1" id="wrap-meses">
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Meses (1-12) *</label>
+              <select id="p-meses" class="input-base"><option value="">-</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option><option value="9">9</option><option value="10">10</option><option value="11">11</option><option value="12">12</option></select>
+            </div>
+            <div class="col-span-1">
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Días (0-31) *</label>
+              <input id="p-dias2" type="number" min="0" max="31" value="0" class="input-base text-center">
+            </div>
+            <div class="col-span-1">
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Horas (0-44) *</label>
+              <input id="p-horas2" type="number" min="0" max="44" value="0" class="input-base text-center">
+            </div>
+            <div class="col-span-1">
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Minutos (0-59) *</label>
+              <input id="p-minutos2" type="number" min="0" max="59" value="0" class="input-base text-center">
+            </div>
+          </div>
+        </fieldset>
+
+        <fieldset class="cond-wrap border border-line rounded bg-panel p-4 lg:p-5 pt-3.5 mb-5 shadow-sm" id="wrap-postnatal">
+          <legend class="font-serif text-[0.98em] px-2 text-tealdark font-bold">4. Postnatal Parental (Ley 20.545)</legend>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-2">
+            <div>
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-2">Beneficiario *</label>
+              <div class="flex gap-4">
+                <label class="cursor-pointer text-sm"><input type="radio" name="p-beneficiario" value="1"> Madre (1)</label>
+                <label class="cursor-pointer text-sm"><input type="radio" name="p-beneficiario" value="2"> Padre (2)</label>
+              </div>
+            </div>
+            <div>
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-2">¿Con reintegro laboral de 1/2 jornada? *</label>
+              <div class="flex gap-4">
+                <label class="cursor-pointer text-sm"><input type="radio" name="p-reintegro" value="1"> Sí (1)</label>
+                <label class="cursor-pointer text-sm"><input type="radio" name="p-reintegro" value="0"> No (0)</label>
+              </div>
+            </div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4">
+            <div>
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Semanas Postnatal (0-18) *</label>
+              <input id="p-semanasPost" type="number" min="0" max="18" value="0" class="input-base">
+            </div>
+            <div>
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Días Postnatal (Código) *</label>
+              <select id="p-diasPost" class="input-base">
+                <option value="0">0 = 0 días</option>
+                <option value="1">1 = 0.5 días</option>
+                <option value="2">2 = 1 día</option>
+                <option value="3">3 = 1.5 días</option>
+                <option value="4">4 = 2 días</option>
+                <option value="5">5 = 2.5 días</option>
+                <option value="6">6 = 3 días</option>
+                <option value="7">7 = 3.5 días</option>
+                <option value="8">8 = 4 días</option>
+                <option value="9">9 = 4.5 días</option>
+                <option value="10">10 = 5 días</option>
+                <option value="11">11 = 5.5 días</option>
+                <option value="12">12 = 6 días</option>
+                <option value="13">13 = 6.5 días</option>
+                <option value="14">14 = 7 días</option>
+              </select>
+            </div>
+          </div>
+        </fieldset>
+      </form>
+
+      <!-- TAB 2: LICENCIAS MÉDICAS -->
+      <form id="form-licencias" class="tab-content hidden" novalidate>
+        <fieldset class="border border-line rounded bg-panel p-4 lg:p-5 pt-3.5 mb-5 shadow-sm">
+          <legend class="font-serif text-[0.98em] px-2 text-tealdark font-bold">Identificación del Funcionario</legend>
+          <div class="grid grid-cols-1 sm:grid-cols-4 gap-4 mt-2">
+            <div class="sm:col-span-1">
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">RUN *</label>
+              <input id="l-run" type="text" class="input-base p-run-sync">
+              <div class="text-[0.72em] text-red-600 mt-1 hidden font-medium err-run"></div>
+            </div>
+            <div class="sm:col-span-1">
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">DV *</label>
+              <input id="l-dv" type="text" maxlength="1" class="input-base p-dv-sync uppercase font-bold text-center">
+              <div class="text-[0.72em] text-red-600 mt-1 hidden font-medium err-dv"></div>
+            </div>
+            <div class="sm:col-span-2">
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Nombre Completo *</label>
+              <input id="l-nombre" type="text" class="input-base p-nombre-sync uppercase">
+              <p id="l-lookup-status" class="text-[0.72em] mt-1 min-h-4 text-inksoft" aria-live="polite"></p>
+            </div>
+          </div>
+        </fieldset>
+
+        <fieldset class="border border-line rounded bg-panel p-4 lg:p-5 pt-3.5 mb-5 shadow-sm">
+          <legend class="font-serif text-[0.98em] px-2 text-tealdark font-bold">Datos de la Licencia Médica</legend>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-2">
+            <div>
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">N° de Licencia *</label>
+              <input id="l-numLic" type="text" class="input-base font-bold">
+            </div>
+            <div>
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Fecha Emisión *</label>
+              <input id="l-fEmision" type="date" class="input-base">
+            </div>
+            <div>
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Tipo de Licencia *</label>
+              <select id="l-tipo" class="input-base">
+                <option value="">Seleccionar…</option>
+                <option value="1">1 - Enfermedad o Accidente Común</option>
+                <option value="2">2 - Prórroga Medicina Preventiva</option>
+                <option value="3">3 - Licencia Maternal</option>
+                <option value="4">4 - Enfermedad Grave Niño Menor a 1 Año</option>
+                <option value="5">5 - Accidente del Trabajo</option>
+                <option value="6">6 - Enfermedad Profesional</option>
+                <option value="7">7 - Patología del Embarazo</option>
+              </select>
+            </div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-4">
+            <div>
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Inicio Reposo *</label>
+              <input id="l-fInicio" type="date" class="input-base">
+            </div>
+            <div>
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Número de Días *</label>
+              <input id="l-dias" type="number" min="1" class="input-base font-bold text-center">
+            </div>
+            <div>
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Término Reposo (Automático)</label>
+              <input id="l-fTermino" type="date" class="input-base bg-gray-100" readonly>
+            </div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-4 gap-4 mt-4 pt-4 border-t border-linesoft">
+            <div>
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Características *</label>
+              <select id="l-caract" class="input-base">
+                <option value="1">1 - Total</option>
+                <option value="2">2 - Parcial</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Lugar de Reposo *</label>
+              <select id="l-lugar" class="input-base">
+                <option value="1">1 - Domicilio</option>
+                <option value="2">2 - Hospital</option>
+                <option value="3">3 - Otro</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Recuperabilidad *</label>
+              <select id="l-recup" class="input-base">
+                <option value="1">1 - Sí</option>
+                <option value="0">0 - No</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Trámite Invalidez *</label>
+              <select id="l-invalidez" class="input-base">
+                <option value="0">0 - No</option>
+                <option value="1">1 - Sí</option>
+              </select>
+            </div>
+          </div>
+        </fieldset>
+      </form>
+
+      <!-- TAB 3: CALIFICACIONES -->
+      <form id="form-calificaciones" class="tab-content hidden" novalidate>
+        <fieldset class="border border-line rounded bg-panel p-4 lg:p-5 pt-3.5 mb-5 shadow-sm">
+          <legend class="font-serif text-[0.98em] px-2 text-tealdark font-bold">Identificación y Servicio</legend>
+          <div class="grid grid-cols-1 sm:grid-cols-4 gap-4 mt-2">
+            <div class="sm:col-span-1">
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">RUN *</label>
+              <input id="c-run" type="text" class="input-base p-run-sync">
+              <div class="text-[0.72em] text-red-600 mt-1 hidden font-medium err-run"></div>
+            </div>
+            <div class="sm:col-span-1">
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">DV *</label>
+              <input id="c-dv" type="text" maxlength="1" class="input-base p-dv-sync uppercase font-bold text-center">
+              <div class="text-[0.72em] text-red-600 mt-1 hidden font-medium err-dv"></div>
+            </div>
+            <div class="sm:col-span-2">
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Nombre Completo *</label>
+              <input id="c-nombre" type="text" class="input-base p-nombre-sync uppercase">
+              <p id="c-lookup-status" class="text-[0.72em] mt-1 min-h-4 text-inksoft" aria-live="polite"></p>
+            </div>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4 pt-3 border-t border-linesoft">
+            <div>
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Servicio *</label>
+              <div class="flex gap-2">
+                <input id="c-codServicio" type="text" value="483" class="input-base w-1/3 inst-cod-sync font-mono text-center">
+                <input id="c-servicio" type="text" value="MUNICIPALIDAD DE COQUIMBO" class="input-base w-2/3 inst-name-sync uppercase">
+              </div>
+            </div>
+            <div>
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Dependencia</label>
+              <div class="flex gap-2">
+                <input id="c-codDep" type="text" value="-1" class="input-base w-1/3 font-mono text-center">
+                <input id="c-dependencia" type="text" class="input-base w-2/3 uppercase">
+              </div>
+            </div>
+          </div>
+        </fieldset>
+
+        <fieldset class="border border-line rounded bg-panel p-4 lg:p-5 pt-3.5 mb-5 shadow-sm">
+          <legend class="font-serif text-[0.98em] px-2 text-tealdark font-bold">Acto de Calificación y Nombramiento</legend>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-2">
+            <div>
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Doc. Calificación *</label>
+              <select id="c-tipoDoc" class="input-base">
+                <option value="DECRETO MUNICIPAL">DECRETO MUNICIPAL</option>
+                <option value="RESOLUCION MUNICIPAL">RESOLUCIÓN MUNICIPAL</option>
+                <option value="DECRETO ALCALDICIO">DECRETO ALCALDICIO</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Número *</label>
+              <input id="c-numDoc" type="text" class="input-base font-bold">
+            </div>
+            <div>
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Fecha *</label>
+              <input id="c-fDoc" type="date" class="input-base">
+            </div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-4 gap-4 mt-4">
+            <div class="sm:col-span-2">
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Lista *</label>
+              <select id="c-lista" class="input-base font-semibold">
+                <option value="1">1 - Lista de Mérito</option>
+                <option value="2">2 - Lista Buena</option>
+                <option value="3">3 - Lista Condicional</option>
+                <option value="4">4 - Lista de Eliminación</option>
+              </select>
+            </div>
+            <div class="sm:col-span-2">
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Puntaje Obtenido *</label>
+              <input id="c-puntaje" type="number" step="0.1" min="0" max="100" class="input-base font-bold text-center">
+            </div>
+            <div class="sm:col-span-2">
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Inicio Período Calificado *</label>
+              <input id="c-fInicio" type="date" class="input-base">
+            </div>
+            <div class="sm:col-span-2">
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Término Período Calificado *</label>
+              <input id="c-fTermino" type="date" class="input-base">
+            </div>
+            <div class="sm:col-span-4">
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Observaciones</label>
+              <input id="c-obs" type="text" class="input-base uppercase" placeholder="Comentario opcional...">
+            </div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-4 gap-4 mt-4 pt-4 border-t border-linesoft">
+            <div>
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Doc. Designación *</label>
+              <select id="c-tDocDesig" class="input-base">
+                <option value="DECRETO MUNICIPAL">DECRETO MUNICIPAL</option>
+                <option value="RESOLUCION MUNICIPAL">RESOLUCIÓN MUNICIPAL</option>
+                <option value="DECRETO ALCALDICIO">DECRETO ALCALDICIO</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">N° Designación *</label>
+              <input id="c-nDocDesig" type="text" class="input-base">
+            </div>
+            <div>
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Fecha Designación *</label>
+              <input id="c-fDocDesig" type="date" class="input-base">
+            </div>
+            <div>
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Servicio Designa *</label>
+              <input id="c-servDesig" type="text" value="MUNICIPALIDAD DE COQUIMBO" class="input-base uppercase inst-name-sync">
+            </div>
+          </div>
+        </fieldset>
+      </form>
+
+    </div>
+
+    <!-- PANEL DERECHO: ACCIONES Y RESUMEN -->
+    <div class="lg:sticky lg:top-5 flex flex-col gap-5 pb-6">
+      
+      <div class="border border-line rounded bg-panel p-5 shadow-sm transition-all" id="box-validacion">
+        <h2 class="font-serif text-[1.1em] m-0 mb-3 text-ink font-bold flex items-center justify-between">
+          <span id="title-validacion">Validación de la Fila</span>
+          <span id="badge-tab" class="text-xs bg-teal/10 text-teal px-2 py-0.5 rounded font-mono">Permisos</span>
+        </h2>
+        
+        <div class="text-[0.85em] py-2 px-3 rounded mb-3 transition-colors bg-gray-100 text-gray-700 font-medium" id="statusBox">
+          Completa los datos requeridos...
+        </div>
+        <p id="completion-summary" class="text-[0.75em] text-inksoft -mt-1 mb-3" aria-live="polite"></p>
+        
+        <ul id="missingList" class="list-none m-0 mb-4 p-0 text-[0.82em] max-h-36 overflow-y-auto pr-1"></ul>
+
+        <label class="flex items-start gap-2.5 mb-4 cursor-pointer p-3 bg-white border border-line rounded hover:border-teal transition-colors shadow-xs" id="lbl-lote">
+          <input type="checkbox" id="chk-mantener" class="mt-0.5 w-4 h-4 text-teal focus:ring-teal border-gray-300 rounded" checked>
+          <div class="flex flex-col">
+            <span class="text-[0.88em] font-bold text-ink">Carga rápida en lote (Recomendado)</span>
+            <span class="text-[0.78em] text-inksoft leading-tight mt-1">
+              Conserva el <strong>Decreto e Institución</strong>, pero <strong>vacía RUT, Nombre, Fechas y Total de Días</strong>.
+            </span>
+          </div>
+        </label>
+
+        <button type="button" class="btn-primary w-full text-[0.95em] flex items-center justify-center gap-2 transition-all duration-300" id="btnAgregar">
+          <span>➕</span> <span id="lbl-btnAgregar">Agregar Registro a Planilla</span>
+        </button>
+        <button type="button" class="btn-ghost w-full mt-2 text-[0.85em] text-red-600 border-red-200 hover:bg-red-50 hidden" id="btnCancelarEdicion">
+          ❌ Cancelar Edición
+        </button>
+        <button type="button" class="btn-ghost w-full mt-2 text-[0.88em]" id="btnLimpiar">
+          Limpiar Formulario Completo
+        </button>
+      </div>
+
+      <!-- LISTA DE CASOS ACUMULADOS -->
+      <div class="border border-line rounded bg-panel p-5 shadow-sm flex flex-col max-h-[460px]">
+        <div class="flex items-center justify-between mb-2">
+          <h2 class="font-serif text-[1.05em] text-ink font-bold">Registros en la Carga</h2>
+          <span class="text-xs bg-teal text-white font-bold px-2 py-0.5 rounded-full shadow-sm" id="lbl-count">0</span>
+        </div>
+        
+        <div class="text-[0.78em] text-inksoft mb-2 border-b border-line pb-2.5 flex justify-between">
+          <span>Módulo: <strong id="lbl-modulo" class="text-teal">Permisos y Feriados</strong></span>
+          <span class="text-emerald-700 font-medium">Formato CSV 100%</span>
+        </div>
+        
+        <div class="mb-2 relative">
+          <span class="absolute left-2.5 top-1.5 text-[0.8em]">🔍</span>
+          <input type="text" id="search-records" placeholder="Buscar por RUT, Nombre o N°..." class="w-full text-[0.8em] py-1.5 pl-7 pr-2 border border-line rounded focus:outline-none focus:border-teal">
+        </div>
+        
+        <div id="mini-extract-list" class="flex-1 overflow-y-auto mb-4 pr-1 space-y-1.5 min-h-[140px]">
+          <div class="text-center text-inksoft italic py-8 text-[0.85em]">
+            No hay registros agregados todavía.<br>Completa el formulario y presiona «Agregar».
+          </div>
+        </div>
+
+        <button type="button" class="btn-primary w-full bg-blue-600 hover:bg-blue-700 focus:ring-blue-600 text-[0.95em] flex items-center justify-center gap-2 mb-2" id="btnExportar">
+          <span>📥</span> <span>Descargar CSV Oficial</span>
+        </button>
+        <button type="button" class="btn-ghost text-red-600 hover:border-red-600 w-full text-[0.85em]" id="btnVaciar">
+          Vaciar Todos los Registros
+        </button>
+      </div>
+    </div>
+
+<footer class="border-t border-line py-3 text-center text-xs text-inksoft bg-panel mt-auto">
+  Plataforma de Asistencia de Cargas Masivas SIAPER RE &copy; Validada según instructivo de Contraloría General de la República.
+</footer>
+
+<?!= include('ClienteApiJS'); ?>
+<?!= include('LogicaJS'); ?>
+<?!= include('CargaJS'); ?>
+</body>
+</html>

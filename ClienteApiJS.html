@@ -1,0 +1,36 @@
+<script>
+// Adaptador único para las llamadas entre el navegador y Google Apps Script.
+// Evita repartir detalles de google.script.run entre módulos de interfaz.
+const SiaperApi = Object.freeze({
+  buscarFuncionario(rut, onSuccess, onFailure) {
+    google.script.run
+      .withSuccessHandler(onSuccess)
+      .withFailureHandler(onFailure)
+      .buscarFuncionarioPorRUT(rut);
+  },
+  guardarEmision(datos, onSuccess, onFailure) {
+    google.script.run
+      .withSuccessHandler(onSuccess)
+      .withFailureHandler(onFailure)
+      .guardarEmision(datos);
+  },
+  obtenerHistorial(onSuccess, onFailure) {
+    google.script.run
+      .withSuccessHandler(onSuccess)
+      .withFailureHandler(onFailure)
+      .obtenerHistorialEmisiones();
+  },
+  obtenerEmision(id, onSuccess, onFailure) {
+    google.script.run
+      .withSuccessHandler(onSuccess)
+      .withFailureHandler(onFailure)
+      .obtenerEmisionPorId(id);
+  },
+  eliminarEmision(id, onSuccess, onFailure) {
+    google.script.run
+      .withSuccessHandler(onSuccess)
+      .withFailureHandler(onFailure)
+      .eliminarEmisionBd(id);
+  }
+});
+</script>

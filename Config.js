@@ -10,8 +10,7 @@ const APP_CONFIG = Object.freeze({
     dotacion: 'DOTACION',
     bajasHistorico: 'BAJASHISTORICO',
     emisiones: 'Emisiones'
-  }),
-  historialLimit: 50
+  })
 });
 
 function getSpreadsheet_() {

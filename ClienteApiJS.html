@@ -1,36 +1,50 @@
 <script>
-// Adaptador único para las llamadas entre el navegador y Google Apps Script.
-// Evita repartir detalles de google.script.run entre módulos de interfaz.
+// Mantiene callbacks y centraliza errores de negocio y de conexión.
+function llamarSiaper(methode, args, onSuccess, onFailure) {
+  const fail = onFailure || function(error) { console.error('[SIAPER][' + methode + ']', error); };
+  let terminado = false;
+  const finalizar = (callback, value) => {
+    if (terminado) return;
+    terminado = true; clearTimeout(timer); callback(value);
+  };
+  // Sólo las lecturas pueden expirar localmente. Una escritura sigue en curso
+  // hasta recibir confirmación; nunca se reintenta automáticamente.
+  const lectura = ['buscarFuncionarioPorRUT', 'obtenerHistorialEmisiones', 'obtenerEmisionPorId'].includes(methode);
+  const timer = lectura ? setTimeout(() => finalizar(fail, { errorCode: 'TIMEOUT', message: 'La consulta demoró demasiado. Vuelve a intentar.' }), 25000) : null;
+  try {
+    const runner = google.script.run.withSuccessHandler(function(res) {
+      if (res && res.success === false) { finalizar(fail, res); return; }
+      finalizar(onSuccess, res && res.success === true ? res.data : res);
+    }).withFailureHandler(function(error) {
+      console.error('[SIAPER][' + methode + ']', error);
+      finalizar(fail, { errorCode: 'CONNECTION', message: 'No fue posible confirmar la operación. Conserva tu trabajo y vuelve a intentar.' });
+    });
+    runner[methode].apply(runner, args);
+  } catch (error) { finalizar(fail, { errorCode: 'CONNECTION', message: 'No fue posible contactar al servidor.' }); }
+}
+const funcionarioCache = new Map();
+const funcionarioPendiente = new Map();
 const SiaperApi = Object.freeze({
   buscarFuncionario(rut, onSuccess, onFailure) {
-    google.script.run
-      .withSuccessHandler(onSuccess)
-      .withFailureHandler(onFailure)
-      .buscarFuncionarioPorRUT(rut);
+    const cached = funcionarioCache.get(rut);
+    if (cached && Date.now() - cached.time < 300000) { onSuccess(cached.data); return; }
+    if (funcionarioPendiente.has(rut)) { funcionarioPendiente.get(rut).push([onSuccess, onFailure]); return; }
+    funcionarioPendiente.set(rut, [[onSuccess, onFailure]]);
+    const terminar = (res, error) => {
+      const listeners = funcionarioPendiente.get(rut) || [];
+      funcionarioPendiente.delete(rut);
+      if (!error) funcionarioCache.set(rut, { data: res, time: Date.now() });
+      if (funcionarioCache.size > 200) funcionarioCache.delete(funcionarioCache.keys().next().value);
+      listeners.forEach(([ok, fail]) => error ? fail(error) : ok(res));
+    };
+    llamarSiaper('buscarFuncionarioPorRUT', [rut], res => {
+        if (res && res.error) terminar(null, { message: 'No fue posible consultar la nómina.' });
+        else terminar(res, null);
+    }, error => terminar(null, error));
   },
-  guardarEmision(datos, onSuccess, onFailure) {
-    google.script.run
-      .withSuccessHandler(onSuccess)
-      .withFailureHandler(onFailure)
-      .guardarEmision(datos);
-  },
-  obtenerHistorial(onSuccess, onFailure) {
-    google.script.run
-      .withSuccessHandler(onSuccess)
-      .withFailureHandler(onFailure)
-      .obtenerHistorialEmisiones();
-  },
-  obtenerEmision(id, onSuccess, onFailure) {
-    google.script.run
-      .withSuccessHandler(onSuccess)
-      .withFailureHandler(onFailure)
-      .obtenerEmisionPorId(id);
-  },
-  eliminarEmision(id, onSuccess, onFailure) {
-    google.script.run
-      .withSuccessHandler(onSuccess)
-      .withFailureHandler(onFailure)
-      .eliminarEmisionBd(id);
-  }
+  guardarEmision(datos, ok, fail) { llamarSiaper('guardarEmision', [datos], ok, fail); },
+  obtenerHistorial(ok, fail, respaldos = false) { llamarSiaper('obtenerHistorialEmisiones', [respaldos], ok, fail); },
+  obtenerEmision(id, ok, fail, respaldo = false) { llamarSiaper('obtenerEmisionPorId', [id, respaldo], ok, fail); },
+  eliminarEmision(id, ok, fail, version) { llamarSiaper('eliminarEmisionBd', [id, version], ok, fail); }
 });
 </script>

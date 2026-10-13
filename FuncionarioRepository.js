@@ -7,6 +7,7 @@ function buscarFuncionarioPorRUT(rutBuscado) {
     if (!rutBuscado || String(rutBuscado).trim() === '') return null;
 
     const rutLimpio = String(rutBuscado).trim();
+    if (!/^\d{7,8}$/.test(rutLimpio)) return { encontrado: false, error: 'RUN inválido.' };
     const ss = getSpreadsheet_();
     const activo = buscarFuncionarioActivo_(
       ss.getSheetByName(APP_CONFIG.sheets.dotacion),
@@ -26,7 +27,7 @@ function buscarFuncionarioPorRUT(rutBuscado) {
     return baja || { encontrado: false };
   } catch (error) {
     console.error('Error al buscar funcionario:', error);
-    return { encontrado: false, error: error.message };
+    return { encontrado: false, error: 'No fue posible consultar la nómina.' };
   }
 }
 

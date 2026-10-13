@@ -47,34 +47,34 @@
     --primary: #FFFF00;
     --primary-hover: #CCCC00;
   }
-  body.a11y-high-contrast .input-base, 
-  body.a11y-high-contrast select { 
-    background: #222 !important; 
-    color: #FFF !important; 
-    border-color: #FFFF00 !important; 
+  body.a11y-high-contrast .input-base,
+  body.a11y-high-contrast select {
+    background: #222 !important;
+    color: #FFF !important;
+    border-color: #FFFF00 !important;
   }
-  body.a11y-high-contrast .btn-primary { 
-    color: #000 !important; 
-    background-color: #FFFF00 !important; 
+  body.a11y-high-contrast .btn-primary {
+    color: #000 !important;
+    background-color: #FFFF00 !important;
   }
 
   /* Opciones de Tipografía y Lectura */
-  body.a11y-dyslexia, body.a11y-dyslexia input, body.a11y-dyslexia select, body.a11y-dyslexia button { 
-    font-family: 'Comic Sans MS', 'Arial', sans-serif !important; 
+  body.a11y-dyslexia, body.a11y-dyslexia input, body.a11y-dyslexia select, body.a11y-dyslexia button {
+    font-family: 'Comic Sans MS', 'Arial', sans-serif !important;
   }
   body.a11y-spacing { letter-spacing: 0.06em !important; word-spacing: 0.1em !important; }
   body.a11y-line-height { line-height: 1.8 !important; }
   body.a11y-bold * { font-weight: 700 !important; }
-  
+
   /* Puntero Gigante */
   body.a11y-giant-cursor, body.a11y-giant-cursor * {
     cursor: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24"><path fill="black" stroke="white" stroke-width="1.5" d="M5.5 2L17.5 13.5H12L15 20.5L11.5 22L8.5 15L3.5 19V2Z"/></svg>') 5 2, auto !important;
   }
 
   @layer base {
-    body { 
-      @apply bg-paper text-ink transition-colors duration-200 antialiased; 
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; 
+    body {
+      @apply bg-paper text-ink transition-colors duration-200 antialiased;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
     }
   }
 
@@ -107,29 +107,108 @@
   #a11y-panel { transform: translateX(-100%); transition: transform 0.3s ease-in-out; }
   #a11y-panel.open { transform: translateX(0); }
 </style>
+
+<style>
+  html:root { --bg-color:#f1f4f7; --panel-bg:#ffffff; --text-color:#18313b; --text-muted:#536873; --border-color:#d8e1e7; --border-soft:#e8edf1; --primary:#12665b; --primary-hover:#0d4b43; font-size:16px; }
+  #app-header { padding:20px 24px 0; background:var(--panel-bg); border-radius:14px; border:1px solid var(--border-color); box-shadow:0 2px 8px #18313b06; }
+  #app-header h1 { font-family:inherit; font-size:1.65rem; letter-spacing:-.035em; }
+  .corner-shortcut { position:fixed; left:max(24px,env(safe-area-inset-left)); z-index:50; width:52px; height:52px; border:0; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:26px; color:#fff; cursor:pointer; box-shadow:0 4px 16px #18313b30; transition:transform .15s; }
+  .corner-shortcut:hover { transform:scale(1.05); }
+  #btn-history-toggle { bottom:calc(88px + env(safe-area-inset-bottom)); background:#2563eb; }
+  #btn-a11y-toggle { bottom:calc(24px + env(safe-area-inset-bottom)); background:var(--primary); }
+  body.a11y-high-contrast .corner-shortcut { background:#000!important; color:#ffff00; border:2px solid #ffff00; }
+  .module-navigation { margin:0 -24px; padding:0 16px; }
+  .tab-btn { font-size:.9rem; padding:16px 12px; border-radius:8px 8px 0 0; }
+  .tab-btn.active { background:#edf7f4; }
+  form fieldset { border-radius:12px!important; background:var(--panel-bg)!important; padding:20px!important; box-shadow:0 2px 6px #18313b04; }
+  form legend { font-family:inherit!important; font-size:.95rem!important; }
+  form label { font-size:.82rem!important; color:var(--text-color)!important; }
+  .input-base { min-height:44px; border-radius:7px!important; font-size:.92rem!important; }
+  .input-base:focus { box-shadow:0 0 0 3px #12665b20; }
+  .btn-primary,.btn-ghost { border-radius:8px!important; min-height:42px; }
+  button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible { outline:3px solid var(--primary); outline-offset:3px; }
+  #box-validacion,#records-panel { border-radius:12px; box-shadow:0 2px 8px #18313b05; }
+  #work-sidebar h2 { font-family:inherit; font-size:1rem; }
+  #lbl-count { font-size:1.1rem; border-radius:7px; min-width:42px; text-align:center; }
+  #statusBox { font-size:.92rem; padding:12px; margin-bottom:10px; background:#edf3f7; color:var(--text-color); border-left:3px solid #93a9b6; }
+  #statusBox[data-state="ready"] { background:#e7f5ee; color:#15563e; border-color:#258659; }
+  #statusBox[data-state="error"] { background:#fff1ee; color:#9d3323; border-color:#c35039; }
+  .validation-meter { display:flex; align-items:center; gap:12px; font-size:.78rem; margin:10px 0; color:var(--text-muted); }
+  #validation-progress { flex:1; height:6px; border-radius:6px; accent-color:var(--primary); }
+  #missingList { max-height:155px; font-size:.82rem; }
+  #missingList button { text-decoration:none; width:100%; border-bottom:1px solid var(--border-soft); padding:7px 0; color:var(--text-muted); }
+  #missingList button[data-kind="error"] { color:#a13c2a; }
+  #lbl-lote { border-radius:8px; background:#f7fafb; }
+  #mini-extract-list { max-height:240px; min-height:100px; }
+  #mini-extract-list>div { min-height:52px; border-radius:7px; }
+  #mini-extract-list button { min-width:36px; min-height:36px; }
+  #status-cloud-badge { font-size:.82rem; padding:9px 10px; background:#f1f5f7; border:0; border-radius:7px; }
+  #status-cloud-badge[data-state="saved"] { background:#e7f5ee; color:#15563e; }
+  #status-cloud-badge[data-state="dirty"] { background:#fff5df; color:#79501c; }
+  #status-cloud-badge[data-state="error"] { background:#fff1ee; color:#9d3323; }
+  #status-local { font-size:.75rem; line-height:1.5; }
+  #btnVaciar,#btnLimpiar { border-color:transparent; box-shadow:none; }
+  #history-panel { width:min(460px,100vw); max-width:100vw; padding:24px; background:var(--panel-bg); gap:16px; overscroll-behavior:contain; }
+  #history-panel>div:first-child { margin-top:0; }
+  #history-panel h2 { font-size:1.2rem; }
+  #history-panel #btn-history-close { min-width:42px; font-size:1.5rem; }
+  .history-switch { display:flex; align-items:center; gap:8px; }
+  #history-panel input[type="checkbox"] { width:18px; height:18px; accent-color:var(--primary); }
+  .cond-wrap:not(.show) { display:none!important; }
+  #box-validacion { background:var(--panel-bg); }
+  #box-validacion[data-mode="editing"] { border-color:#c79034; }
+
+  #history-panel button { font-size:.82rem; }
+  #history-panel input:not([type="checkbox"]),#history-panel select { font-size:.85rem; min-height:42px; }
+  #history-panel #history-result-count { font-size:.78rem; text-align:right; }
+  .history-filters { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  .history-filters label { font-size:.76rem; color:var(--text-muted); }
+  .history-filters select { margin-top:5px; }
+  .history-caption { font-size:.76rem; line-height:1.5; color:var(--text-muted); }
+  .history-card { border:1px solid var(--border-color); border-radius:10px; padding:16px; background:var(--panel-bg); }
+  .history-card[data-active="true"] { border-color:var(--primary); box-shadow:inset 3px 0 var(--primary); }
+  .history-group { border:1px solid var(--border-color); border-radius:10px; overflow:hidden; }
+  .history-group>.history-card { border:0; border-radius:0; }
+  .history-previous { border-top:1px solid var(--border-color); }
+  .history-previous summary { padding:12px 16px; cursor:pointer; color:var(--primary); font-size:.82rem; font-weight:600; background:var(--panel-bg); }
+  .history-previous-list { display:flex; flex-direction:column; gap:10px; padding:12px; border-top:1px solid var(--border-soft); background:var(--bg-color); }
+  .history-card-header { display:flex; justify-content:space-between; gap:12px; font-size:.72rem; color:var(--text-muted); }
+  .history-module { font-weight:700; color:var(--primary); text-transform:uppercase; letter-spacing:.04em; }
+  .history-document { font-size:.95rem; font-weight:650; margin:10px 0 4px; overflow-wrap:anywhere; }
+  .history-info { display:flex; justify-content:space-between; gap:12px; margin-top:10px; font-size:.78rem; color:var(--text-muted); }
+  .history-actions { display:flex; gap:8px; margin-top:14px; }
+  .history-actions .restore { flex:1; background:#edf7f4; color:var(--primary); border:1px solid #cde5df; }
+  .history-actions .delete { color:#a13c2a; border:1px solid #ecd7d2; }
+  #history-overlay { position:fixed; inset:0; z-index:90; background:#152d3e50; backdrop-filter:blur(2px); }
+  #a11y-panel { width:min(380px,100vw); max-width:100vw; background:var(--panel-bg); }
+  body.a11y-high-contrast .tab-btn.active,body.a11y-high-contrast #lbl-lote,body.a11y-high-contrast #statusBox,body.a11y-high-contrast #status-cloud-badge,body.a11y-high-contrast .history-actions .restore { background:#222; color:#ffff00; }
+  body.a11y-high-contrast .history-card,body.a11y-high-contrast #app-header { background:#000; }
+  body.a11y-high-contrast #missingList button,body.a11y-high-contrast .history-actions .delete { color:#ffff00; }
+  @media(max-width:1023px) { #work-sidebar { gap:16px; } #box-validacion { order:0; } }
+  @media(max-width:600px) { #app-header { padding:16px 16px 0; } #app-header h1 { font-size:1.35rem; } .module-navigation { margin:0 -16px; padding:0 8px; } .tab-btn { font-size:.8rem; } #history-panel { padding:18px; } form fieldset { padding:16px!important; } .history-filters { gap:8px; } }
+  @media(prefers-reduced-motion:reduce) { *,*::before,*::after { transition:none!important; animation:none!important; scroll-behavior:auto!important; } }
+</style>
 </head>
 <body class="min-h-screen flex flex-col">
 
-<button id="btn-history-toggle" class="fixed bottom-[5.5rem] left-6 z-50 bg-blue-600 text-white w-13 h-13 p-3 rounded-full shadow-xl flex items-center justify-center text-2xl hover:scale-105 transition-transform" title="Recuperar Emisiones Guardadas">
-  📂
-</button>
+<button id="btn-history-toggle" type="button" class="corner-shortcut" title="Progreso e historial" aria-label="Progreso e historial" aria-controls="history-panel" aria-expanded="false"><span aria-hidden="true">📂</span></button>
+<button id="btn-a11y-toggle" type="button" class="corner-shortcut" title="Accesibilidad" aria-label="Accesibilidad" aria-controls="a11y-panel" aria-expanded="false"><span aria-hidden="true">♿</span></button>
 
-<button id="btn-a11y-toggle" class="fixed bottom-6 left-6 z-50 bg-teal text-white w-13 h-13 p-3 rounded-full shadow-xl flex items-center justify-center text-2xl hover:scale-105 transition-transform" title="Menú de Accesibilidad">
-  ♿
-</button>
+<div id="history-overlay" class="hidden" aria-hidden="true"></div>
 
-<div id="history-panel" class="fixed top-0 left-0 h-full w-80 max-w-[85vw] bg-panel border-r border-line shadow-2xl z-[100] p-5 overflow-y-auto flex flex-col gap-4" style="transform: translateX(-100%); transition: transform 0.3s ease-in-out;">
+<div role="dialog" aria-modal="true" aria-labelledby="history-title" inert id="history-panel" class="fixed top-0 left-0 h-full w-80 max-w-[85vw] bg-panel border-r border-line shadow-2xl z-[100] p-5 overflow-y-auto flex flex-col gap-4" style="transform: translateX(-100%); transition: transform 0.3s ease-in-out;">
   <div class="flex justify-between items-center border-b border-line pb-3 mt-2">
-    <h2 class="text-lg font-bold text-ink flex items-center gap-2">📂 Progreso</h2>
-    <button id="btn-history-close" class="text-inksoft hover:text-red-500 text-3xl font-bold leading-none">&times;</button>
+    <h2 id="history-title" class="text-lg font-bold text-ink">Progreso e historial</h2>
+    <button type="button" aria-label="Cerrar historial" id="btn-history-close" class="text-inksoft hover:text-red-500 text-3xl font-bold leading-none">&times;</button>
   </div>
-  
-  <p class="text-[0.8em] text-inksoft leading-tight">Guarda tu trabajo actual en la nube o recupera un lote anterior.</p>
-  
+
+  <p class="text-[0.8em] text-inksoft leading-tight">Guarda el lote en curso o encuentra cualquier carga anterior.</p>
+
   <!-- NUEVA CAJA DE RECUPERACIÓN LOCAL -->
-  <div id="local-recovery-box" class="hidden flex-col gap-2 p-3 bg-amber-50 border border-amber-300 rounded shadow-sm animate-pulse mt-1">
-     <div class="text-[0.8em] text-amber-900 font-bold flex items-center gap-1"><span>⚠️</span> <span>Recuperación Automática</span></div>
-     <div class="text-[0.75em] text-amber-800 leading-tight">Se detectó progreso sin guardar en tu navegador de una sesión anterior.</div>
+  <div id="local-recovery-box" class="hidden flex-col gap-2 p-3 bg-amber-50 border border-amber-300 rounded shadow-sm mt-1">
+     <div class="text-[0.8em] text-amber-900 font-bold flex items-center gap-1"><span>⚠️</span> <span>Recuperación local</span></div>
+     <div class="text-[0.75em] text-amber-800 leading-tight">Hay borradores anteriores disponibles en este navegador.</div>
+     <select id="local-recovery-select" aria-label="Borrador a recuperar" class="input-base text-xs"></select>
      <div class="flex gap-2">
         <button id="btn-restore-local" class="flex-1 bg-amber-500 hover:bg-amber-600 text-white font-bold py-1.5 px-2 rounded text-xs transition-colors">
            Recuperar Datos
@@ -148,7 +227,7 @@
   </button>
 
   <hr class="border-linesoft my-1">
-  
+
   <div class="flex items-center justify-between gap-2">
     <h3 class="font-bold text-[0.85em] text-inksoft uppercase tracking-wide">Lotes en la nube</h3>
     <span id="history-result-count" class="hidden text-[0.7em] font-medium text-inksoft" aria-live="polite"></span>
@@ -157,17 +236,24 @@
     <span class="absolute left-3 top-1/2 -translate-y-1/2 text-sm" aria-hidden="true">🔍</span>
     <input id="history-search" type="search" autocomplete="off" placeholder="Buscar decreto, licencia o número..." aria-label="Buscar lotes guardados" class="w-full rounded border border-line bg-white py-2 pl-9 pr-3 text-[0.8em] text-ink placeholder:text-inksoft focus:border-teal focus:outline-none focus:ring-2 focus:ring-teal/20">
   </div>
+  <div class="flex items-center justify-between text-xs"><label class="history-switch"><input id="history-backups" type="checkbox"> Ver respaldos</label><button id="history-refresh" class="btn-ghost" type="button">Actualizar</button></div>
+  <div class="history-filters">
+    <label for="history-module">Módulo<select id="history-module" class="input-base"><option value="">Todos los módulos</option><option value="permisos">Permisos y feriados</option><option value="licencias">Licencias médicas</option><option value="calificaciones">Calificaciones</option></select></label>
+    <label for="history-order">Orden<select id="history-order" class="input-base"><option value="desc">Más recientes</option><option value="asc">Más antiguos</option></select></label>
+  </div>
+  <p id="history-display-count" class="history-caption" role="status"></p>
   <div id="history-list" class="flex flex-col gap-3 mt-1">
      <div class="text-center text-sm text-inksoft py-4">Cargando historial...</div>
   </div>
+  <button id="history-more" type="button" class="btn-ghost hidden">Mostrar más lotes</button>
 </div>
 
-<div id="a11y-panel" class="fixed top-0 left-0 h-full w-80 max-w-[85vw] bg-panel border-r border-line shadow-2xl z-[100] p-5 overflow-y-auto flex flex-col gap-6">
+<div inert id="a11y-panel" class="fixed top-0 left-0 h-full w-80 max-w-[85vw] bg-panel border-r border-line shadow-2xl z-[100] p-5 overflow-y-auto flex flex-col gap-6">
   <div class="flex justify-between items-center border-b border-line pb-3 mt-2">
     <h2 class="text-lg font-bold text-ink flex items-center gap-2">♿ Herramientas Visuales</h2>
-    <button id="btn-a11y-close" class="text-inksoft hover:text-red-500 text-3xl font-bold leading-none">&times;</button>
+    <button type="button" aria-label="Cerrar accesibilidad" id="btn-a11y-close" class="text-inksoft hover:text-red-500 text-3xl font-bold leading-none">&times;</button>
   </div>
-  
+
   <div>
     <p class="text-xs font-bold uppercase tracking-wider text-inksoft mb-2">Tamaño de texto</p>
     <div class="flex items-center justify-between bg-white border border-line rounded p-2">
@@ -216,28 +302,24 @@
   </div>
 </div>
 
-<div id="toast-notify" class="fixed bottom-6 right-6 z-[150] max-w-sm bg-ink text-white text-xs px-4 py-3 rounded shadow-xl transform translate-y-24 opacity-0 transition-all duration-300 flex items-center gap-2">
+<div role="status" aria-live="polite" id="toast-notify" class="fixed bottom-6 right-6 z-[150] max-w-sm bg-ink text-white text-xs px-4 py-3 rounded shadow-xl transform translate-y-24 opacity-0 transition-all duration-300 flex items-center gap-2">
   <span id="toast-icon">✓</span>
   <span id="toast-text">Acción completada</span>
 </div>
 
 <div class="max-w-[1360px] w-full mx-auto py-5 px-4 lg:py-7 lg:px-6 flex-1">
 
-  <header class="border-b border-line mb-6 pb-2">
+  <header id="app-header" class="border-b border-line mb-6 pb-2">
     <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3 mb-4">
       <div>
-        <h1 class="font-serif font-bold text-[1.9em] tracking-tight text-ink m-0">Generador de Cargas Masivas SIAPER RE</h1>
+        <h1 class="font-serif font-bold text-[1.9em] tracking-tight text-ink m-0">SIAPER RE · Cargas masivas</h1>
         <p class="text-inksoft text-[0.88em] mt-1">
-          Validado con el manual oficial de Contraloría General de la República para <strong>Permisos y Feriados</strong>, <strong>Licencias</strong> y <strong>Calificaciones</strong>.
+          Ingresa registros, guarda el progreso y genera tu archivo de carga.
         </p>
       </div>
-      <div class="flex items-center gap-2 text-xs bg-panel border border-line px-3 py-2 rounded self-start md:self-auto">
-        <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
-        <span class="font-medium text-ink">Estructura CSV oficial activa</span>
-      </div>
     </div>
-    
-    <div class="flex gap-2 lg:gap-4 overflow-x-auto pb-1 scrollbar-hide border-b border-linesoft">
+
+    <div role="tablist" aria-label="Módulo de carga" class="module-navigation flex gap-2 lg:gap-4 overflow-x-auto pb-1 scrollbar-hide border-b border-linesoft">
       <button class="tab-btn active" data-tab="permisos">Permisos y Feriados (Cod. 5)</button>
       <button class="tab-btn" data-tab="licencias">Licencias Médicas (Cod. 7)</button>
       <button class="tab-btn" data-tab="calificaciones">Calificaciones (Cod. 1)</button>
@@ -245,18 +327,18 @@
   </header>
 
   <div class="grid grid-cols-1 lg:grid-cols-[1fr_390px] gap-6 lg:gap-8 items-start">
-    
+
     <!-- MANTENEMOS TUS FORMULARIOS EXACTAMENTE IGUAL -->
     <div id="forms-container" class="relative">
-      
+
       <!-- TAB 1: PERMISOS Y FERIADOS -->
       <form id="form-permisos" class="tab-content" novalidate>
         <fieldset class="border border-line rounded bg-panel p-4 lg:p-5 pt-3.5 mb-5 shadow-sm">
           <legend class="font-serif text-[0.98em] px-2 text-tealdark font-bold">1. Identificación del Funcionario y Servicio Emisor</legend>
-          
+
           <div class="grid grid-cols-1 sm:grid-cols-4 gap-4 mt-2">
             <div class="sm:col-span-1">
-              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">RUN (sin puntos ni guion) *</label>
+              <label class="block text-[0.83em] font-semibold text-inksoft mb-1">RUN o RUT con guion *</label>
               <input id="p-run" type="text" inputmode="numeric" placeholder="13761413" class="input-base p-run-sync">
               <div class="text-[0.72em] text-red-600 mt-1 hidden font-medium err-run"></div>
             </div>
@@ -319,7 +401,7 @@
 
         <fieldset class="border border-line rounded bg-panel p-4 lg:p-5 pt-3.5 mb-5 shadow-sm">
           <legend class="font-serif text-[0.98em] px-2 text-tealdark font-bold">3. Tipo de Información, Motivo y Fechas</legend>
-          
+
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-2">
             <div>
               <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Tipo de Información *</label>
@@ -357,7 +439,7 @@
                 <label class="block text-[0.83em] font-bold text-emerald-950">Total de Días (Código SIAPER) *</label>
                 <span class="text-[0.7em] bg-emerald-200 text-emerald-900 px-2 py-0.5 rounded font-semibold">Exclusivo Tipos 1 y 12</span>
               </div>
-              
+
               <div class="flex flex-col sm:flex-row gap-2 items-start">
                 <select id="p-totalDias" class="input-base flex-1 bg-white font-medium">
                   <option value="">Seleccionar código...</option>
@@ -392,7 +474,7 @@
               <strong>Regla Oficial SIAPER (Feriado Legal):</strong> Para el código 3 (Feriado legal), la columna <em>Total de Días</em> <strong>se exportará totalmente vacía</strong> en el CSV. Esto evita que el sistema te marque el <strong>Error 520</strong>.
             </div>
           </div>
-          
+
           <div class="cond-wrap mt-4" id="wrap-otroMotivo">
             <label class="block text-[0.83em] font-semibold text-inksoft mb-1">Descripción de "Otro" Motivo *</label>
             <input id="p-otroMotivo" type="text" class="input-base uppercase" placeholder="Detalla el motivo según el acto administrativo...">
@@ -692,27 +774,29 @@
     </div>
 
     <!-- PANEL DERECHO: ACCIONES Y RESUMEN -->
-    <div class="lg:sticky lg:top-5 flex flex-col gap-5 pb-6">
-      
+    <aside id="work-sidebar" aria-label="Validación y lote actual" class="lg:sticky lg:top-5 flex flex-col gap-5 pb-6">
+
       <div class="border border-line rounded bg-panel p-5 shadow-sm transition-all" id="box-validacion">
         <h2 class="font-serif text-[1.1em] m-0 mb-3 text-ink font-bold flex items-center justify-between">
           <span id="title-validacion">Validación de la Fila</span>
           <span id="badge-tab" class="text-xs bg-teal/10 text-teal px-2 py-0.5 rounded font-mono">Permisos</span>
         </h2>
-        
+
         <div class="text-[0.85em] py-2 px-3 rounded mb-3 transition-colors bg-gray-100 text-gray-700 font-medium" id="statusBox">
           Completa los datos requeridos...
         </div>
+        <div class="validation-meter"><span id="validation-count"></span><progress id="validation-progress" value="0" max="1" aria-label="Campos requeridos completados"></progress></div>
         <p id="completion-summary" class="text-[0.75em] text-inksoft -mt-1 mb-3" aria-live="polite"></p>
-        
+
         <ul id="missingList" class="list-none m-0 mb-4 p-0 text-[0.82em] max-h-36 overflow-y-auto pr-1"></ul>
 
+        <button id="validation-show-all" type="button" class="history-caption underline mb-3 hidden"></button>
         <label class="flex items-start gap-2.5 mb-4 cursor-pointer p-3 bg-white border border-line rounded hover:border-teal transition-colors shadow-xs" id="lbl-lote">
           <input type="checkbox" id="chk-mantener" class="mt-0.5 w-4 h-4 text-teal focus:ring-teal border-gray-300 rounded" checked>
           <div class="flex flex-col">
-            <span class="text-[0.88em] font-bold text-ink">Carga rápida en lote (Recomendado)</span>
+            <span class="text-[0.88em] font-bold text-ink">Carga rápida en lote</span>
             <span class="text-[0.78em] text-inksoft leading-tight mt-1">
-              Conserva el <strong>Decreto e Institución</strong>, pero <strong>vacía RUT, Nombre, Fechas y Total de Días</strong>.
+              Mantiene los campos comunes y lleva el foco al RUN del siguiente funcionario.
             </span>
           </div>
         </label>
@@ -729,33 +813,35 @@
       </div>
 
       <!-- LISTA DE CASOS ACUMULADOS -->
-      <div class="border border-line rounded bg-panel p-5 shadow-sm flex flex-col max-h-[460px]">
+      <section id="records-panel" aria-label="Registros del lote" class="border border-line rounded bg-panel p-5 shadow-sm flex flex-col">
         <div class="flex items-center justify-between mb-2">
-          <h2 class="font-serif text-[1.05em] text-ink font-bold">Registros en la Carga</h2>
-          <span class="text-xs bg-teal text-white font-bold px-2 py-0.5 rounded-full shadow-sm" id="lbl-count">0</span>
+          <h2 class="font-serif text-[1.05em] text-ink font-bold">Lote en curso</h2>
+          <span class="text-xs bg-teal text-white font-bold px-2 py-0.5 rounded-full shadow-sm" id="lbl-count">0</span><span class="sr-only">registros</span>
         </div>
-        
+
         <div class="text-[0.78em] text-inksoft mb-2 border-b border-line pb-2.5 flex flex-col gap-1">
           <div class="flex justify-between items-center">
             <span>Módulo: <strong id="lbl-modulo" class="text-teal">Permisos y Feriados</strong></span>
-            <span class="text-emerald-700 font-medium">Formato CSV 100%</span>
+
           </div>
-          <div id="status-cloud-badge" class="text-[0.82em] font-medium text-slate-500 flex items-center justify-between pt-1 border-t border-linesoft/60">
+          <p id="status-local" role="status" class="text-xs"></p>
+          <div role="status" aria-live="polite" id="status-cloud-badge" class="text-[0.82em] font-medium text-slate-500 flex items-center justify-between pt-1 border-t border-linesoft/60">
             <span>☁️ Nuevo lote en curso</span>
           </div>
         </div>
-        
+
         <div class="mb-2 relative">
           <span class="absolute left-2.5 top-1.5 text-[0.8em]">🔍</span>
-          <input type="text" id="search-records" placeholder="Buscar por RUT, Nombre o N°..." class="w-full text-[0.8em] py-1.5 pl-7 pr-2 border border-line rounded focus:outline-none focus:border-teal">
+          <input aria-label="Buscar registros del lote" type="search" id="search-records" placeholder="Buscar por RUT, Nombre o N°..." class="w-full text-[0.8em] py-1.5 pl-7 pr-2 border border-line rounded focus:outline-none focus:border-teal">
         </div>
-        
+
         <div id="mini-extract-list" class="flex-1 overflow-y-auto mb-4 pr-1 space-y-1.5 min-h-[140px]">
           <div class="text-center text-inksoft italic py-8 text-[0.85em]">
             No hay registros agregados todavía.<br>Completa el formulario y presiona «Agregar».
           </div>
         </div>
 
+        <p id="records-guide" class="history-caption">Agrega registros al lote antes de guardar o descargar.</p>
         <button type="button" class="btn-primary w-full bg-emerald-600 hover:bg-emerald-700 focus:ring-emerald-600 text-[0.92em] flex items-center justify-center gap-2 mb-2" id="btnGuardarNubeDirecto">
           <span>☁️</span> <span id="lbl-btnGuardarNubeDirecto">Guardar en la Nube</span>
         </button>
@@ -765,8 +851,10 @@
         <button type="button" class="btn-ghost text-red-600 hover:border-red-600 w-full text-[0.85em]" id="btnVaciar">
           Vaciar Todos los Registros
         </button>
-      </div>
-    </div>
+      </section>
+    </aside>
+  </div>
+</div>
 
 <footer class="border-t border-line py-3 text-center text-xs text-inksoft bg-panel mt-auto">
   Plataforma de Asistencia de Cargas Masivas SIAPER RE &copy; Validada según instructivo de Contraloría General de la República.

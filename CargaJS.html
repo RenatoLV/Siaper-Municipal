@@ -1,239 +1,257 @@
 <script>
-// ==========================================
-// MÓDULO DE HISTORIAL Y AUTOGUARDADO
-// ==========================================
+// Persistencia por módulo: datos e IDs existentes mantienen sus nombres públicos.
 const panelHistory = $('history-panel');
 const btnHistory = $('btn-history-toggle');
-let historialesEnMemoria = []; 
-const AUTOSAVE_KEY = 'siaper_autosave_v1';
+let historialesEnMemoria = [];
 let historialCargado = false;
-
-// 1. AUTOGUARDADO LOCAL EN EL NAVEGADOR
-function triggerAutoSave(dataObj, activeTab) {
-    try {
-        localStorage.setItem(AUTOSAVE_KEY, JSON.stringify({
-            data: dataObj,
-            tab: activeTab,
-            emisionIds: window.currentEmisionId || {},
-            date: new Date().toISOString()
-        }));
-    } catch(e) { console.warn("El almacenamiento local está deshabilitado.", e); }
+let historialRequest = 0;
+let historialOmitidos = 0;
+let historyBusy = false;
+const HISTORY_BLOCK_SIZE = 24;
+let historyVisible = HISTORY_BLOCK_SIZE;
+let historyLastFocused;
+function abrirHistorial() {
+    historyLastFocused = document.activeElement;
+    panelA11y.classList.remove('open'); panelA11y.inert = true; btnA11y.setAttribute('aria-expanded', 'false');
+    panelHistory.inert = false;
+    panelHistory.style.transform = 'translateX(0)';
+    $('history-overlay').classList.remove('hidden');
+    btnHistory.setAttribute('aria-expanded', 'true');
+    document.body.style.overflow = 'hidden';
+    $('btn-history-close').focus();
 }
+function cerrarHistorial() {
+    panelHistory.style.transform = 'translateX(-100%)';
+    panelHistory.inert = true;
+    $('history-overlay').classList.add('hidden');
+    btnHistory.setAttribute('aria-expanded', 'false');
+    document.body.style.overflow = '';
+    if (historyLastFocused && historyLastFocused.isConnected) historyLastFocused.focus();
+}
+function reiniciarVistaHistorial() { historyVisible = HISTORY_BLOCK_SIZE; if (historialCargado) renderizarHistorial(); }
 
+const AUTOSAVE_KEY = 'siaper_autosave_v1';
+const BORRADOR_PREFIX = 'siaper_borrador_v2_';
+const crearIdLocal = () => crypto.randomUUID ? crypto.randomUUID() : 'local_' + Date.now() + '_' + Math.random().toString(36).slice(2);
+const borradorKey = BORRADOR_PREFIX + crearIdLocal();
+const estadoPersistencia = Object.fromEntries(['permisos', 'licencias', 'calificaciones'].map(mod => [mod, {
+    version: 0, confirmado: null, pendiente: null, error: '', saving: false
+}]));
+let guardadoEnCurso = false;
+let localDisponible = true;
+let ultimoBorrador = '';
+let autosaveTimer;
+
+function capturarFormularios() {
+    return Array.from(qa('form input, form select, form textarea')).map(el => ({
+        id: el.id, name: el.name, value: el.value, checked: el.checked, type: el.type
+    }));
+}
+function aplicarFormularios(campos) {
+    const aplicar = () => (campos || []).forEach(campo => {
+        const el = campo.id ? $(campo.id) : Array.from(qa('form input')).find(e => e.name === campo.name && e.value === campo.value);
+        if (!el || !el.closest('form')) return;
+        if (el.type === 'radio' || el.type === 'checkbox') el.checked = Boolean(campo.checked);
+        else el.value = campo.value;
+    });
+    aplicar();
+    $('p-tipoInfo').dispatchEvent(new Event('change'));
+    aplicar();
+    $('p-motivo').dispatchEvent(new Event('change'));
+}
+function obtenerBorrador() {
+    editIndices[currentTab] = editIndex;
+    return { schema: 2, data: appData, tab: currentTab, emisionIds: currentEmisionId,
+        persistencia: estadoPersistencia, formularios: capturarFormularios(), editIndices: editIndices, date: new Date().toISOString() };
+}
+function triggerAutoSave() {
+    try {
+        const borrador = obtenerBorrador();
+        const comparable = JSON.stringify(Object.assign({}, borrador, { date: '' }));
+        if (comparable !== ultimoBorrador) {
+            localStorage.setItem(borradorKey, JSON.stringify(borrador));
+            ultimoBorrador = comparable;
+        }
+        localDisponible = true;
+    } catch (error) {
+        console.warn('[SIAPER][autoguardado]', error);
+        if (localDisponible) showToast('No se pudo guardar en este navegador. Guarda en la nube antes de cerrar.', '⚠️');
+        localDisponible = false;
+    }
+    actualizarEstadoLoteUI();
+}
+function programarAutoSave() { clearTimeout(autosaveTimer); autosaveTimer = setTimeout(triggerAutoSave, 350); }
+function conservarAntesDeReemplazar() {
+    try { localStorage.setItem(BORRADOR_PREFIX + crearIdLocal(), JSON.stringify(obtenerBorrador())); return true; }
+    catch (error) { console.warn('[SIAPER][respaldo local]', error); showToast('No se pudo crear una copia local. Guarda en nube antes de reemplazar tu trabajo.', '⚠️'); return false; }
+}
+function datosLocalesValidos(parsed) {
+    return parsed && parsed.data && ['permisos', 'licencias', 'calificaciones'].every(mod =>
+        Array.isArray(parsed.data[mod]) && parsed.data[mod].every(row => Array.isArray(row) && row.length === ({ permisos: 28, licencias: 15, calificaciones: 22 })[mod]));
+}
+function borradorTieneTrabajo(parsed) {
+    if (Object.values(parsed.data).some(rows => rows.length)) return true;
+    return (parsed.formularios || []).some(campo => {
+        const el = campo.id && $(campo.id);
+        if (!el || el.type === 'radio' || el.type === 'checkbox') return false;
+        const predeterminado = el.tagName === 'SELECT' ? (Array.from(el.options).find(option => option.defaultSelected) || el.options[0]).value : el.defaultValue;
+        return campo.value !== predeterminado;
+    });
+}
 function checkAutoSave() {
+    const opciones = [];
     try {
-        const saved = localStorage.getItem(AUTOSAVE_KEY);
-        if (saved) {
-            const parsed = JSON.parse(saved);
-            const totalItems = ((parsed.data && parsed.data.permisos) ? parsed.data.permisos.length : 0) +
-                               ((parsed.data && parsed.data.licencias) ? parsed.data.licencias.length : 0) +
-                               ((parsed.data && parsed.data.calificaciones) ? parsed.data.calificaciones.length : 0);
-            if (totalItems > 0 && $('local-recovery-box')) {
-                $('local-recovery-box').classList.remove('hidden');
-                $('local-recovery-box').classList.add('flex');
-                
-                $('btn-restore-local').onclick = () => {
-                    appData = parsed.data;
-                    if (parsed.emisionIds) {
-                        window.currentEmisionId = parsed.emisionIds;
-                    }
-                    const tab = parsed.tab || 'permisos';
-                    
-                    qa('.tab-btn').forEach(b => b.classList.remove('active'));
-                    const targetBtn = q(`.tab-btn[data-tab="${tab}"]`);
-                    if(targetBtn) targetBtn.classList.add('active');
-                    currentTab = tab;
-                    qa('.tab-content').forEach(c => c.classList.add('hidden'));
-                    $(`form-${currentTab}`).classList.remove('hidden');
-                    $('lbl-modulo').textContent = targetBtn ? targetBtn.textContent : tab.toUpperCase();
-                    $('badge-tab').textContent = tab.toUpperCase();
-                    
-                    renderMiniList();
-                    actualizarEstadoLoteUI();
-                    
-                    $('local-recovery-box').classList.add('hidden');
-                    $('local-recovery-box').classList.remove('flex');
-                    showToast(`Autoguardado recuperado: ${totalItems} registros.`, '♻️');
-                };
-
-                $('btn-discard-local').onclick = () => {
-                    localStorage.removeItem(AUTOSAVE_KEY);
-                    $('local-recovery-box').classList.add('hidden');
-                    $('local-recovery-box').classList.remove('flex');
-                };
+        for (let i = 0; i < localStorage.length; i++) {
+            const key = localStorage.key(i);
+            if (key !== borradorKey && (key === AUTOSAVE_KEY || key.startsWith(BORRADOR_PREFIX))) {
+                try {
+                    const parsed = JSON.parse(localStorage.getItem(key));
+                    if (!datosLocalesValidos(parsed)) throw new Error('Borrador inválido');
+                    if (borradorTieneTrabajo(parsed)) opciones.push({ key, parsed });
+                } catch (error) { console.warn('[SIAPER][recuperación] Borrador ilegible conservado:', key, error); }
             }
         }
-    } catch(e) {}
-}
-document.addEventListener('DOMContentLoaded', () => {
-    checkAutoSave();
-    actualizarEstadoLoteUI();
-});
-
-// 2. CONTROL DEL PANEL DE HISTORIAL
-if (btnHistory) {
-    btnHistory.addEventListener('click', (e) => {
-        e.stopPropagation();
-        panelHistory.style.transform = 'translateX(0)';
-        cargarListaHistorial();
+    } catch (error) { console.warn('[SIAPER][recuperación]', error); localDisponible = false; }
+    opciones.sort((a, b) => String(b.parsed.date).localeCompare(String(a.parsed.date)));
+    const box = $('local-recovery-box');
+    box.classList.toggle('hidden', !opciones.length);
+    box.classList.toggle('flex', Boolean(opciones.length));
+    if (!opciones.length) return;
+    const selector = $('local-recovery-select');
+    selector.replaceChildren();
+    opciones.forEach(({ parsed }, index) => {
+        const option = document.createElement('option');
+        option.value = index;
+        option.textContent = `${new Date(parsed.date).toLocaleString('es-CL')} · ${Object.values(parsed.data).reduce((n, rows) => n + rows.length, 0)} registros · ${parsed.tab}`;
+        selector.appendChild(option);
     });
-}
-
-if ($('btn-history-close')) {
-    $('btn-history-close').addEventListener('click', () => panelHistory.style.transform = 'translateX(-100%)');
-}
-
-if ($('history-search')) {
-    $('history-search').addEventListener('input', () => {
-        if (historialCargado) renderizarHistorial();
-    });
-}
-
-// 3. GESTIÓN DEL ESTADO DEL LOTE Y GUARDADO EN LA NUBE
-function actualizarEstadoLoteUI() {
-    const idActual = typeof obtenerEmisionIdActual === 'function' ? obtenerEmisionIdActual(currentTab) : null;
-    
-    // Botón en panel de historial
-    const lblManual = $('lbl-btn-manual-save');
-    if (lblManual) {
-        lblManual.textContent = idActual ? "Actualizar Lote en Nube" : "Guardar Progreso en Nube";
-    }
-    
-    // Botón "Guardar como Nuevo Lote"
-    const btnSaveNew = $('btn-save-as-new');
-    if (btnSaveNew) {
-        if (idActual) {
-            btnSaveNew.classList.remove('hidden');
-        } else {
-            btnSaveNew.classList.add('hidden');
-        }
-    }
-
-    // Botón de guardado directo en panel principal
-    const lblDirecto = $('lbl-btnGuardarNubeDirecto');
-    if (lblDirecto) {
-        lblDirecto.textContent = idActual ? "Actualizar en la Nube" : "Guardar en la Nube";
-    }
-
-    // Badge de estado de nube
-    const badge = $('status-cloud-badge');
-    if (badge) {
-        if (idActual) {
-            badge.innerHTML = `
-              <span class="inline-flex items-center gap-1.5 text-emerald-800 font-bold">
-                <span class="text-xs">☁️</span> Lote sincronizado
-              </span>
-              <button type="button" class="text-[0.9em] text-blue-600 hover:text-blue-800 hover:underline font-semibold cursor-pointer" onclick="iniciarNuevoLote()">
-                ➕ Desvincular / Nuevo Lote
-              </button>
-            `;
-        } else {
-            badge.innerHTML = `
-              <span class="text-slate-500">☁️ Lote nuevo (pendiente de guardar)</span>
-            `;
-        }
-    }
-}
-
-function iniciarNuevoLote() {
-    if (typeof establecerEmisionIdActual === 'function') {
-        establecerEmisionIdActual(currentTab, null);
-    }
-    actualizarEstadoLoteUI();
-    showToast('Desvinculado del lote anterior. El próximo guardado creará un nuevo registro independiente.', 'ℹ️');
-}
-
-/**
- * Guarda o actualiza el lote en Google Sheets mediante Apps Script.
- * @param {boolean} forzarNuevo - Si es true, ignora el ID actual y genera uno nuevo (copia nueva).
- */
-function guardarProgresoEnNube(forzarNuevo = false) {
-    const data = appData[currentTab];
-    if (!data || data.length === 0) {
-        showToast("No hay registros en curso para guardar.", "⚠️");
-        return;
-    }
-
-    const idParaGuardar = forzarNuevo ? null : (typeof obtenerEmisionIdActual === 'function' ? obtenerEmisionIdActual(currentTab) : null);
-    
-    const payload = {
-        id: idParaGuardar,
-        modulo: currentTab,
-        cantidadRegistros: data.length,
-        datos: data
+    $('btn-restore-local').onclick = () => {
+        const parsed = opciones[Number(selector.value)].parsed;
+        if (!conservarAntesDeReemplazar()) return;
+        lookupRequestVersion++;
+        appData = JSON.parse(JSON.stringify(parsed.data));
+        ['permisos', 'licencias', 'calificaciones'].forEach(mod => {
+            currentEmisionId[mod] = parsed.emisionIds && parsed.emisionIds[mod] || null;
+            const saved = parsed.persistencia && parsed.persistencia[mod];
+            Object.assign(estadoPersistencia[mod], saved || { version: null, confirmado: null, pendiente: null }, { saving: false, error: '' });
+            editIndices[mod] = parsed.editIndices && Number.isInteger(parsed.editIndices[mod]) ? parsed.editIndices[mod] : -1;
+            if (editIndices[mod] >= appData[mod].length) editIndices[mod] = -1;
+        });
+        activarModulo(['permisos', 'licencias', 'calificaciones'].includes(parsed.tab) ? parsed.tab : 'permisos', false);
+        aplicarFormularios(parsed.formularios);
+        actualizarModoEdicion();
+        renderMiniList(); validarActual(); triggerAutoSave();
+        box.classList.add('hidden');
+        cerrarHistorial();
+        showToast('Trabajo recuperado, incluido el formulario pendiente.', '♻️');
     };
-    const datosJSON = JSON.stringify(payload);
+    $('btn-discard-local').onclick = () => {
+        if (!confirm('¿Descartar únicamente el borrador seleccionado de este navegador?')) return;
+        try { localStorage.removeItem(opciones[Number(selector.value)].key); checkAutoSave(); }
+        catch (error) { console.warn('[SIAPER][descartar]', error); }
+    };
+    showToast('Hay trabajo anterior disponible en Progreso → Recuperación local.', '♻️');
+}
+document.addEventListener('DOMContentLoaded', () => { checkAutoSave(); actualizarEstadoLoteUI(); });
+qa('form').forEach(form => {
+    form.addEventListener('input', programarAutoSave);
+    form.addEventListener('change', programarAutoSave);
+    form.addEventListener('submit', event => event.preventDefault());
+});
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') triggerAutoSave(); });
+window.addEventListener('pagehide', triggerAutoSave);
+window.addEventListener('beforeunload', event => {
+    triggerAutoSave();
+    if (guardadoEnCurso || !localDisponible) { event.preventDefault(); event.returnValue = ''; }
+});
+window.addEventListener('storage', event => { if (event.key && event.key.startsWith(BORRADOR_PREFIX)) $('local-recovery-box').classList.remove('hidden'); });
 
-    const btnManual = $('btn-manual-save');
-    const btnDirecto = $('btnGuardarNubeDirecto');
-    const btnNew = $('btn-save-as-new');
-
-    if (btnManual) { btnManual.disabled = true; btnManual.innerHTML = "⏳ Guardando en la nube..."; }
-    if (btnDirecto) { btnDirecto.disabled = true; btnDirecto.innerHTML = "⏳ Guardando..."; }
-    if (btnNew) { btnNew.disabled = true; }
-
-    SiaperApi.guardarEmision(datosJSON, (res) => {
-        if (btnManual) {
-            btnManual.disabled = false;
-            btnManual.innerHTML = '<span>☁️</span> <span id="lbl-btn-manual-save">Guardar Progreso en Nube</span>';
-        }
-        if (btnDirecto) {
-            btnDirecto.disabled = false;
-            btnDirecto.innerHTML = '<span>☁️</span> <span id="lbl-btnGuardarNubeDirecto">Guardar en la Nube</span>';
-        }
-        if (btnNew) { btnNew.disabled = false; }
-
-        if (res && res.success) {
-            if (res.id && typeof establecerEmisionIdActual === 'function') {
-                establecerEmisionIdActual(currentTab, res.id);
-            }
-            
-            const msg = res.isUpdate
-                ? "Lote actualizado exitosamente (guardado único sin duplicar)."
-                : "Nuevo lote guardado exitosamente en la nube.";
-            showToast(msg, "✅");
-            actualizarEstadoLoteUI();
-            cargarListaHistorial();
-        } else {
-            showToast("Error al guardar: " + (res && res.error ? res.error : "desconocido"), "❌");
-            actualizarEstadoLoteUI();
-        }
-    }, (error) => {
-        if (btnManual) {
-            btnManual.disabled = false;
-            btnManual.innerHTML = '<span>☁️</span> <span id="lbl-btn-manual-save">Guardar Progreso en Nube</span>';
-        }
-        if (btnDirecto) {
-            btnDirecto.disabled = false;
-            btnDirecto.innerHTML = '<span>☁️</span> <span id="lbl-btnGuardarNubeDirecto">Guardar en la Nube</span>';
-        }
-        if (btnNew) { btnNew.disabled = false; }
-
-        showToast("Error de conexión al guardar en el servidor.", "❌");
-        actualizarEstadoLoteUI();
+function actualizarEstadoLoteUI() {
+    const estado = estadoPersistencia[currentTab];
+    const id = obtenerEmisionIdActual(currentTab);
+    const dirty = JSON.stringify(appData[currentTab]) !== estado.confirmado;
+    const mensaje = estado.saving ? '☁ Guardando…' : estado.error ? '⚠ No se confirmó el guardado' :
+        !appData[currentTab].length ? 'Lote nuevo: agrega registros' : dirty ? '● Cambios pendientes de guardar en nube' : '✓ Lote guardado en nube';
+    $('status-cloud-badge').textContent = mensaje;
+    $('status-cloud-badge').dataset.state = estado.error ? 'error' : estado.saving ? 'saving' : dirty ? 'dirty' : 'saved';
+    $('records-guide').textContent = appData[currentTab].length ? `${appData[currentTab].length} ${appData[currentTab].length === 1 ? 'registro' : 'registros'} en el lote. Guardar respalda estos registros; el formulario pendiente queda en el navegador.` : 'Agrega el primer registro para guardar o descargar el lote.';
+    $('status-local').textContent = localDisponible ? 'Borrador local: incluye el formulario en curso.' : '⚠ Sin respaldo local: guarda en nube antes de cerrar.';
+    $('lbl-btn-manual-save').textContent = id ? 'Actualizar lote en nube' : 'Guardar progreso en nube';
+    $('lbl-btnGuardarNubeDirecto').textContent = estado.saving ? 'Guardando…' : id ? 'Actualizar en la nube' : 'Guardar en la nube';
+    $('btn-save-as-new').classList.toggle('hidden', !id && !estado.error);
+    ['btn-manual-save', 'btnGuardarNubeDirecto', 'btn-save-as-new', 'btnExportar'].forEach(key => $(key).disabled = guardadoEnCurso || historyBusy);
+    $('btn-restore-local').disabled = guardadoEnCurso || historyBusy;
+}
+function iniciarNuevoLote() {
+    if (guardadoEnCurso || historyBusy) return;
+    const estado = estadoPersistencia[currentTab];
+    Object.assign(estado, { version: 0, confirmado: null, pendiente: null, error: '' });
+    establecerEmisionIdActual(currentTab, null);
+}
+function guardarProgresoEnNube(forzarNuevo = false, alGuardar = null) {
+    if (guardadoEnCurso || historyBusy) { showToast('Espera a que termine la operación en curso.', '⏳'); return; }
+    const modulo = currentTab;
+    const estado = estadoPersistencia[modulo];
+    if (!appData[modulo].length) { showToast('No hay registros para guardar.', '⚠️'); return; }
+    if (editIndex !== -1) { showToast('Guarda la modificación del registro antes de guardar el lote.', '⚠️'); return; }
+    const snapshot = JSON.stringify(appData[modulo]);
+    let pendiente = estado.pendiente;
+    if (pendiente && pendiente.payload.datos && JSON.stringify(pendiente.payload.datos) !== snapshot && !forzarNuevo) {
+        showToast('Primero se confirmará el envío pendiente. Luego podrás guardar los cambios nuevos.', 'ℹ️');
+    }
+    if (!pendiente || forzarNuevo) {
+        const id = forzarNuevo ? crearIdLocal() : obtenerEmisionIdActual(modulo) || crearIdLocal();
+        const version = forzarNuevo ? 0 : obtenerEmisionIdActual(modulo) ? estado.version : 0;
+        if (version === null || version === undefined) { showToast('Este borrador es antiguo. Guarda como nuevo lote para conservarlo.', '⚠️'); estado.error = 'Borrador antiguo: guarda como copia'; actualizarEstadoLoteUI(); return; }
+        pendiente = { payload: { id, version, requestId: crearIdLocal(), modulo, cantidadRegistros: appData[modulo].length, datos: JSON.parse(snapshot) } };
+        estado.pendiente = pendiente;
+    }
+    guardadoEnCurso = true; estado.saving = true; estado.error = '';
+    triggerAutoSave();
+    const timer = setTimeout(() => showToast('El servidor sigue procesando. No cierres esta pestaña; el borrador local se conserva.', '⏳'), 20000);
+    const terminar = () => { clearTimeout(timer); guardadoEnCurso = false; estado.saving = false; };
+    SiaperApi.guardarEmision(JSON.stringify(pendiente.payload), res => {
+        terminar();
+        estado.version = res.version;
+        estado.confirmado = JSON.stringify(pendiente.payload.datos);
+        estado.pendiente = null;
+        establecerEmisionIdActual(modulo, res.id);
+        triggerAutoSave();
+        showToast(estado.confirmado === JSON.stringify(appData[modulo]) ? 'Lote guardado en nube.' : 'Envío confirmado. Aún hay cambios nuevos por guardar.', '✅');
+        cargarListaHistorial();
+        if (alGuardar && estado.confirmado === snapshot) alGuardar(modulo, JSON.parse(snapshot));
+    }, error => {
+        terminar();
+        estado.error = error.message || 'No se confirmó el guardado';
+        // Un fallo de transporte conserva la misma solicitud para reintentar sin duplicados.
+        if (error.errorCode && error.errorCode !== 'CONNECTION' && error.errorCode !== 'SERVER_ERROR') estado.pendiente = null;
+        triggerAutoSave();
+        showModal({ title: 'No se confirmó el guardado', message: estado.error + (localDisponible ? ' Tu trabajo sigue disponible en este navegador.' : ' Mantén esta pestaña abierta.'), icon: '⚠️' });
     });
 }
-
-// Botón manual en drawer de historial
-if ($('btn-manual-save')) {
-    $('btn-manual-save').addEventListener('click', () => {
-        guardarProgresoEnNube(false);
-    });
-}
-
-// Botón guardar como nuevo lote
-if ($('btn-save-as-new')) {
-    $('btn-save-as-new').addEventListener('click', () => {
-        guardarProgresoEnNube(true);
-    });
-}
-
-// Botón directo en pantalla principal
-if ($('btnGuardarNubeDirecto')) {
-    $('btnGuardarNubeDirecto').addEventListener('click', () => {
-        guardarProgresoEnNube(false);
-    });
-}
+$('btn-manual-save').addEventListener('click', () => guardarProgresoEnNube(false));
+$('btn-save-as-new').addEventListener('click', () => guardarProgresoEnNube(true));
+$('btnGuardarNubeDirecto').addEventListener('click', () => guardarProgresoEnNube(false));
+btnHistory.addEventListener('click', event => { event.stopPropagation(); abrirHistorial(); checkAutoSave(); cargarListaHistorial(); });
+$('btn-history-close').addEventListener('click', cerrarHistorial);
+$('history-search').addEventListener('input', reiniciarVistaHistorial);
+$('history-module').addEventListener('change', reiniciarVistaHistorial);
+$('history-order').addEventListener('change', reiniciarVistaHistorial);
+$('history-more').addEventListener('click', () => { historyVisible += HISTORY_BLOCK_SIZE; renderizarHistorial(); });
+$('history-overlay').addEventListener('click', cerrarHistorial);
+$('history-refresh').addEventListener('click', cargarListaHistorial);
+$('history-backups').addEventListener('change', cargarListaHistorial);
+document.addEventListener('keydown', event => {
+    if (!$('app-modal').classList.contains('hidden')) return;
+    if (event.key === 'Escape') { if (!panelHistory.inert) cerrarHistorial(); if (panelA11y.classList.contains('open')) cerrarAccesibilidad(); }
+    const panelActivo = !panelHistory.inert ? panelHistory : panelA11y.classList.contains('open') ? panelA11y : null;
+    if (event.key === 'Tab' && panelActivo) {
+        const elements = Array.from(panelActivo.querySelectorAll('button:not([disabled]),input,select')).filter(el => el.getClientRects().length);
+        const first = elements[0], last = elements[elements.length - 1];
+        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    }
+});
 
 function escapeHtml(value) {
     return String(value ?? '').replace(/[&<>'"]/g, char => ({
@@ -255,6 +273,9 @@ function coincideBusquedaHistorial(historial, termino) {
     const textoLote = [
         historial.modulo,
         historial.cantidad,
+        historial.busqueda,
+        historial.fecha,
+        historial.motivo,
         documento.tipo,
         documento.numero,
         documento.fecha
@@ -263,197 +284,144 @@ function coincideBusquedaHistorial(historial, termino) {
 }
 
 function renderizarHistorial() {
-    const list = $('history-list');
-    const search = $('history-search');
-    const count = $('history-result-count');
-    const termino = search ? normalizarBusquedaHistorial(search.value) : '';
-    const lotes = historialesEnMemoria
-        .map((h, index) => ({ h, index }))
-        .filter(({ h }) => coincideBusquedaHistorial(h, termino));
-
-    if (count) {
-        count.classList.toggle('hidden', !termino);
-        count.textContent = termino ? `${lotes.length} de ${historialesEnMemoria.length}` : '';
-    }
-
-    if (lotes.length === 0) {
-        const mensaje = termino
-            ? `No se encontraron lotes para “${escapeHtml(search.value.trim())}”.`
-            : 'No hay emisiones previas guardadas.';
-        list.innerHTML = `<div class="rounded border border-dashed border-line bg-white px-3 py-5 text-center text-[0.82em] text-inksoft">${mensaje}</div>`;
+    const termino = normalizarBusquedaHistorial($('history-search').value);
+    const modulo = $('history-module').value;
+    const orden = $('history-order').value === 'asc' ? 1 : -1;
+    const lotes = historialesEnMemoria.map((h, index) => ({ h, index }))
+        .filter(({ h }) => (!modulo || h.modulo === modulo) && coincideBusquedaHistorial(h, termino))
+        .sort((a, b) => orden * ((Date.parse(a.h.fecha) || 0) - (Date.parse(b.h.fecha) || 0)));
+    const abiertos = new Set(Array.from($('history-list').querySelectorAll('details[open]')).map(el => el.dataset.groupKey));
+    const porDocumento = new Map();
+    lotes.forEach(item => {
+        const d = item.h.documento || {};
+        // Número, tipo, fecha y módulo distinguen documentos de distintos años o trámites.
+        const key = d.numero && d.fecha && d.tipo
+            ? JSON.stringify([item.h.modulo, normalizarBusquedaHistorial(d.tipo), normalizarBusquedaHistorial(d.numero), d.fecha])
+            : JSON.stringify(['lote', item.h.id]);
+        if (!porDocumento.has(key)) porDocumento.set(key, { key, items: [] });
+        porDocumento.get(key).items.push(item);
+    });
+    const grupos = Array.from(porDocumento.values());
+    grupos.forEach(g => g.items.sort((a, b) => ((Date.parse(b.h.fecha) || 0) - (Date.parse(a.h.fecha) || 0)) || b.index - a.index));
+    grupos.sort((a, b) => orden * ((Date.parse(a.items[0].h.fecha) || 0) - (Date.parse(b.items[0].h.fecha) || 0)));
+    const visibles = grupos.slice(0, historyVisible);
+    $('history-result-count').classList.remove('hidden');
+    $('history-result-count').textContent = `${lotes.length} de ${historialesEnMemoria.length} lotes`;
+    $('history-display-count').textContent = `Mostrando ${visibles.length} de ${grupos.length} documentos · ${lotes.length} lotes${historialOmitidos ? ' · ' + historialOmitidos + ' lotes ilegibles conservados' : ''}.`;
+    $('history-more').classList.toggle('hidden', visibles.length >= grupos.length);
+    $('history-more').textContent = `Mostrar ${Math.min(HISTORY_BLOCK_SIZE, grupos.length - visibles.length)} documentos más`;
+    if (!lotes.length) {
+        $('history-list').textContent = termino || modulo ? 'No hay lotes que coincidan. Prueba otro número o módulo.' : $('history-backups').checked ? 'Todavía no hay versiones respaldadas.' : 'Tus lotes guardados aparecerán aquí.';
         return;
     }
-
-    const idActualLote = typeof obtenerEmisionIdActual === 'function' ? obtenerEmisionIdActual(currentTab) : null;
-
-    list.innerHTML = lotes.map(({ h, index }) => {
-          let fStr = 'Sin fecha';
-          try {
-              const d = new Date(h.fecha);
-              if (!isNaN(d.getTime())) {
-                  fStr = d.toLocaleDateString('es-CL', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-              } else if (h.fecha) {
-                  fStr = String(h.fecha);
-              }
-          } catch(e) {
-              fStr = String(h.fecha || 'Sin fecha');
-          }
-
-          const cantidad = Number(h.cantidad) || 0;
-          const textoCantidad = `${cantidad} ${cantidad === 1 ? 'registro respaldado' : 'registros respaldados'}`;
-          
-          let icon = '📁';
-          let colorClass = 'bg-gray-100 text-gray-800 border-gray-200';
-          if (h.modulo === 'permisos') { icon = '🏖️'; colorClass = 'bg-blue-50 text-blue-800 border-blue-200'; }
-          if (h.modulo === 'licencias') { icon = '🏥'; colorClass = 'bg-emerald-50 text-emerald-800 border-emerald-200'; }
-          if (h.modulo === 'calificaciones') { icon = '📝'; colorClass = 'bg-purple-50 text-purple-800 border-purple-200'; }
-
-          const documento = h.documento || {};
-          const docInfoHtml = `<div class="mt-2 flex gap-2 rounded border border-slate-200 bg-white/70 p-2 text-[0.78em] leading-tight text-slate-700"><span aria-hidden="true">📄</span><div class="min-w-0"><div class="font-semibold break-words">${escapeHtml(documento.tipo || 'Documento')} N° ${escapeHtml(documento.numero || 'S/N')}</div><div class="mt-0.5 text-[0.9em] text-slate-500">Emitido: ${escapeHtml(documento.fecha || 'Sin fecha')}</div></div></div>`;
-
-          const esLoteActual = (h.id && h.id === idActualLote);
-          const badgeEnEdicion = esLoteActual ? `<span class="bg-amber-100 text-amber-800 border border-amber-300 text-[0.65em] font-extrabold px-1.5 py-0.5 rounded uppercase">En edición</span>` : '';
-
-          return `
-            <article class="rounded-lg border ${colorClass} bg-white p-3 shadow-sm transition-shadow hover:shadow-md ${esLoteActual ? 'ring-2 ring-amber-400' : ''}">
-              <div class="flex items-start justify-between gap-2">
-                  <div class="flex items-center gap-1.5 flex-wrap">
-                    <span class="inline-flex items-center gap-1 rounded border ${colorClass} px-2 py-0.5 text-[0.7em] font-bold uppercase tracking-wider">
-                      <span aria-hidden="true">${icon}</span> ${escapeHtml(h.modulo || 'sin módulo')}
-                    </span>
-                    ${badgeEnEdicion}
-                  </div>
-                  <time class="shrink-0 text-right text-[0.68em] font-medium text-inksoft">${fStr}</time>
-              </div>
-              <div class="mt-2 text-[0.88em] font-bold text-ink">${textoCantidad}</div>
-              ${docInfoHtml}
-              <div class="mt-3 flex gap-2 border-t border-gray-200/70 pt-2">
-                  <button class="flex-1 rounded border border-teal bg-white py-1.5 text-[0.78em] font-semibold text-teal transition-colors hover:bg-teal hover:text-white" onclick='restaurarEmisionPorIndex(${index})'>
-                    ⬇️ Restaurar lote
-                  </button>
-                  <button class="rounded border border-red-200 bg-white px-3 py-1.5 text-[0.78em] font-bold text-red-500 transition-colors hover:bg-red-500 hover:text-white" title="Eliminar de la nube" aria-label="Eliminar lote ${escapeHtml(documento.numero || '')}" onclick='eliminarEmisionNube(${index})'>
-                    🗑️
-                  </button>
-              </div>
-            </article>
-          `;
-        }).join('');
+    const nombres = { permisos: 'Permisos y feriados', licencias: 'Licencias médicas', calificaciones: 'Calificaciones' };
+    const renderCard = ({ h, index }) => {
+        const documento = h.documento || {};
+        const fecha = new Date(h.fecha);
+        const fechaTexto = Number.isNaN(fecha.getTime()) ? 'Sin fecha registrada' : fecha.toLocaleDateString('es-CL', { day: '2-digit', month: '2-digit', year: 'numeric' });
+        const horaTexto = Number.isNaN(fecha.getTime()) ? '' : fecha.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' });
+        const actual = h.id === obtenerEmisionIdActual(h.modulo);
+        return `<article class="history-card" data-active="${actual}">
+            <div class="history-card-header"><span class="history-module">${escapeHtml(nombres[h.modulo] || h.modulo)}</span><span>${escapeHtml(fechaTexto)} · ${escapeHtml(horaTexto)}</span></div>
+            <h4 class="history-document">${escapeHtml(documento.tipo || 'Documento')} N° ${escapeHtml(documento.numero || 'S/N')}</h4>
+            <p class="history-caption">Fecha del documento: ${escapeHtml(documento.fecha || 'Sin fecha')}</p>
+            <div class="history-info"><strong>${Number(h.cantidad) || 0} ${Number(h.cantidad) === 1 ? 'registro' : 'registros'}</strong><span>${h.respaldo ? 'Respaldo' : actual ? 'Lote en curso' : 'Guardado en nube'}</span></div>
+            ${h.respaldo ? '<p class="history-caption">' + escapeHtml(h.motivo) + '</p>' : ''}
+            <div class="history-actions"><button type="button" class="btn-ghost restore" onclick="restaurarEmisionPorIndex(${index})">${h.respaldo ? 'Recuperar copia' : 'Restaurar lote'}</button>
+                ${h.respaldo ? '' : `<button type="button" class="btn-ghost delete" aria-label="Eliminar lote ${escapeHtml(documento.numero || '')}" onclick="eliminarEmisionNube(${index})">Eliminar</button>`}
+            </div>
+        </article>`;
+    };
+    $('history-list').innerHTML = visibles.map(g => {
+        const latest = renderCard(g.items[0]);
+        if (g.items.length === 1) return latest;
+        const numero = g.items[0].h.documento.numero;
+        return `<section class="history-group">${latest}
+            <details class="history-previous" data-group-key="${escapeHtml(g.key)}" ${abiertos.has(g.key) ? 'open' : ''}>
+                <summary aria-label="Ver ${g.items.length - 1} guardados anteriores del documento ${escapeHtml(numero)}">${g.items.length - 1} ${g.items.length === 2 ? 'guardado anterior' : 'guardados anteriores'}</summary>
+                <div class="history-previous-list">${g.items.slice(1).map(renderCard).join('')}</div>
+            </details>
+        </section>`;
+    }).join('');
 }
 
-// 4. CARGAR Y RENDERIZAR HISTORIAL DESDE LA NUBE
 function cargarListaHistorial() {
+    if (historyBusy) return;
+    const request = ++historialRequest;
+    historyVisible = HISTORY_BLOCK_SIZE;
+    $('history-more').classList.add('hidden');
     historialCargado = false;
-    $('history-list').innerHTML = '<div class="text-center text-sm text-inksoft py-4 animate-pulse">Consultando servidor...</div>';
-    
-    SiaperApi.obtenerHistorial((historial) => {
-        historialesEnMemoria = Array.isArray(historial) ? historial : [];
+    $('history-list').textContent = 'Consultando servidor…';
+    SiaperApi.obtenerHistorial(res => {
+        if (request !== historialRequest) return;
+        historialesEnMemoria = res.items;
+        historialOmitidos = res.omitidos;
         historialCargado = true;
         renderizarHistorial();
-    }, () => {
-        historialCargado = false;
-        $('history-list').innerHTML = '<div class="text-red-600 text-center text-xs font-bold py-4">Error al cargar el historial.</div>';
-    });
+    }, error => {
+        if (request !== historialRequest) return;
+        $('history-list').textContent = error.message || 'No se pudo cargar el historial. Usa Actualizar para reintentar.';
+    }, $('history-backups').checked);
 }
-
-// 5. RESTAURAR DESDE LA NUBE
 function restaurarEmisionPorIndex(index) {
+    if (guardadoEnCurso || historyBusy) return;
     const h = historialesEnMemoria[index];
     if (!h) return;
-    $('history-list').innerHTML = '<div class="text-center text-sm text-inksoft py-4 animate-pulse">Recuperando lote...</div>';
-    SiaperApi.obtenerEmision(h.id, (emision) => {
-        if (!emision || !emision.datos) {
-            showToast('No se pudo encontrar el lote solicitado.', '⚠️');
-            cargarListaHistorial();
-            return;
-        }
-        aplicarEmisionRestaurada(emision);
-    }, () => {
-        showToast('Error al recuperar el lote.', '❌');
-        cargarListaHistorial();
-    });
+    if (!confirm('Se recuperará el lote seleccionado. El trabajo actual quedará en Recuperación local. ¿Continuar?')) return;
+    if (!conservarAntesDeReemplazar()) return;
+    historyBusy = true; actualizarEstadoLoteUI();
+    $('history-list').textContent = 'Recuperando lote…';
+    SiaperApi.obtenerEmision(h.id, emision => {
+        historyBusy = false;
+        // Incluye también cualquier escritura hecha mientras llegaba la respuesta.
+        if (conservarAntesDeReemplazar()) aplicarEmisionRestaurada(emision);
+        actualizarEstadoLoteUI(); cargarListaHistorial();
+    }, error => {
+        historyBusy = false; actualizarEstadoLoteUI();
+        showToast(error.message || 'No fue posible recuperar el lote.', '⚠️'); cargarListaHistorial();
+    }, h.respaldo);
 }
-
 function aplicarEmisionRestaurada(emision) {
-    try {
-        const mod = emision.modulo;
-        const datosListos = emision.datos;
-        
-        if(!datosListos || datosListos.length === 0) {
-            showToast('El lote seleccionado está vacío', '⚠️');
-            return;
-        }
-
-        qa('.tab-btn').forEach(b => b.classList.remove('active'));
-        const targetBtn = q(`.tab-btn[data-tab="${mod}"]`);
-        if(targetBtn) targetBtn.classList.add('active');
-        
-        currentTab = mod;
-        qa('.tab-content').forEach(c => c.classList.add('hidden'));
-        $(`form-${currentTab}`).classList.remove('hidden');
-        $('lbl-modulo').textContent = targetBtn ? targetBtn.textContent : mod.toUpperCase();
-        $('badge-tab').textContent = mod.toUpperCase();
-
-        appData[mod] = datosListos;
-        
-        // Asignar el ID restaurado para que las próximas modificaciones actualicen este mismo lote
-        if (typeof establecerEmisionIdActual === 'function') {
-            establecerEmisionIdActual(mod, emision.id);
-        }
-
-        cancelarEdicion(); 
-        renderMiniList();
-
-        // Autocompletar el bloque 2 del formulario con los datos del primer registro
-        const filaCero = datosListos[0];
-        if (mod === 'permisos') {
-            $('p-tipoDoc').value = filaCero[9] || 'DECRETO MUNICIPAL';
-            $('p-numDoc').value = filaCero[10] || '';
-            $('p-fDoc').value = isoToInputDate(filaCero[11]);
-        } else if (mod === 'calificaciones') {
-            $('c-tipoDoc').value = filaCero[9] || 'DECRETO MUNICIPAL';
-            $('c-numDoc').value = filaCero[10] || '';
-            $('c-fDoc').value = isoToInputDate(filaCero[11]);
-        } else if (mod === 'licencias') {
-            $('l-fEmision').value = isoToInputDate(filaCero[6]);
-        }
-
-        validarActual();
-        actualizarEstadoLoteUI();
-        panelHistory.style.transform = 'translateX(-100%)';
-        showToast(`¡Recuperados ${datosListos.length} registros! Estás editando este lote único.`, '☁️');
-        
-    } catch(err) {
-        console.error("Error al restaurar lote:", err);
-        showToast('Error de formato al restaurar el lote.', '❌');
-    }
+    const mod = emision.modulo;
+    if (!Object.hasOwn(estadoPersistencia, mod) || !Array.isArray(emision.datos)) { showToast('Lote inválido.', '⚠️'); return; }
+    lookupRequestVersion++;
+    activarModulo(mod);
+    editIndex = -1; editIndices[mod] = -1;
+    $(`form-${mod}`).reset();
+    if (mod === 'permisos') $('p-tipoInfo').dispatchEvent(new Event('change'));
+    appData[mod] = emision.datos;
+    Object.assign(estadoPersistencia[mod], { version: emision.version, confirmado: emision.id ? JSON.stringify(emision.datos) : null, pendiente: null, error: '' });
+    currentEmisionId[mod] = emision.id;
+    actualizarModoEdicion();
+    const fila = emision.datos[0];
+    if (fila && mod !== 'licencias') {
+        const pref = mod.charAt(0);
+        $(`${pref}-tipoDoc`).value = fila[9] || 'DECRETO MUNICIPAL';
+        $(`${pref}-numDoc`).value = fila[10] || '';
+        $(`${pref}-fDoc`).value = isoToInputDate(fila[11]);
+    } else if (fila) $('l-fEmision').value = isoToInputDate(fila[6]);
+    renderMiniList(); validarActual(); triggerAutoSave();
+    cerrarHistorial();
+    showToast(emision.id ? 'Lote recuperado. Se verificará su versión al guardar.' : 'Respaldo recuperado como copia independiente. Guarda para crear el lote.', '☁️');
 }
-
-// 6. ELIMINAR DE LA NUBE (Con alerta nativa del navegador)
 function eliminarEmisionNube(index) {
+    if (guardadoEnCurso || historyBusy) return;
     const h = historialesEnMemoria[index];
-    if (!h) return;
-    
-    const usuarioConfirma = confirm(`¿Estás seguro de que deseas eliminar este lote (${h.modulo.toUpperCase()}) de la nube de forma permanente? Esta acción no se puede deshacer.`);
-    
-    if (usuarioConfirma) {
-        $('history-list').innerHTML = '<div class="text-center text-sm text-inksoft py-4 animate-pulse">Eliminando...</div>';
-        
-        SiaperApi.eliminarEmision(h.id, (success) => {
-            if(success) {
-                showToast('Historial eliminado exitosamente.', '✅');
-                if (typeof obtenerEmisionIdActual === 'function' && obtenerEmisionIdActual(h.modulo) === h.id) {
-                    establecerEmisionIdActual(h.modulo, null);
-                }
-            } else {
-                showToast('No se encontró el registro o no coincide el ID.', '⚠️');
-            }
-            cargarListaHistorial();
-            actualizarEstadoLoteUI();
-        }, () => {
-            showToast('Error al eliminar el historial.', '❌');
-            cargarListaHistorial();
-            actualizarEstadoLoteUI();
-        });
-    }
+    if (!h || h.respaldo) return;
+    if (!confirm(`¿Eliminar este lote de ${h.modulo}? Se conservará una copia en Respaldos.`)) return;
+    historyBusy = true; actualizarEstadoLoteUI();
+    $('history-list').textContent = 'Creando respaldo y eliminando…';
+    SiaperApi.eliminarEmision(h.id, () => {
+        historyBusy = false;
+        if (obtenerEmisionIdActual(h.modulo) === h.id) {
+            Object.assign(estadoPersistencia[h.modulo], { version: 0, confirmado: null, pendiente: null });
+            establecerEmisionIdActual(h.modulo, null);
+        }
+        showToast('Lote eliminado. Puedes recuperarlo desde Respaldos.', '✅');
+        actualizarEstadoLoteUI(); cargarListaHistorial();
+    }, error => {
+        historyBusy = false; showToast(error.message || 'No se pudo eliminar.', '⚠️');
+        actualizarEstadoLoteUI(); cargarListaHistorial();
+    }, h.version);
 }
 </script>

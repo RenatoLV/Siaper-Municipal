@@ -94,7 +94,8 @@ const server = http.createServer((req, res) => { res.setHeader('Content-Type', '
     assert(csvStr.startsWith('5,0,Version 1.0'), 'El CSV debe empezar con la fila de versión de SIAPER, sin sep=,');
     assert(!csvStr.includes('sep=,'), 'El CSV oficial de SIAPER no debe incluir sep=,');
     assert(csvStr.includes('TIPO DE INFORMACION'), 'Debe contener encabezados oficiales');
-    console.log('OK Descarga CSV oficial SIAPER sin sep=, y con codificación limpia');
+    assert(csvStr.includes(',-1,,0,,0,0,0,,0,0,0'), 'Las columnas obligatorias numéricas y booleanas deben incluir 0 por defecto según instructivo CGR');
+    console.log('OK Descarga CSV oficial SIAPER sin sep=,, con ceros obligatorios y con codificación limpia');
     await page.locator('#btn-history-toggle').click();
     await page.waitForFunction(() => historialCargado);
     await page.waitForFunction(() => getComputedStyle(document.getElementById('history-panel')).transform === 'matrix(1, 0, 0, 1, 0, 0)');

@@ -598,16 +598,23 @@ $('btnAgregar').addEventListener('click', () => {
     const pCodDep = $('p-codDep').value.trim() || "-1";
     const pDepNombre = pCodDep === "-1" ? "" : cleanTextoSiaper($('p-dependencia').value.trim());
 
+    const certIndeVal = (tInfo === '9' ? getRadioVal('p-certInde') : '') || '0';
+    const mesesVal = tInfo === '11' ? $('p-meses').value : '';
+    const dias2Val = ['11','12'].includes(tInfo) ? ($('p-dias2').value || '0') : '0';
+    const horas2Val = ['11','12'].includes(tInfo) ? ($('p-horas2').value || '0') : '0';
+    const minutos2Val = ['11','12'].includes(tInfo) ? ($('p-minutos2').value || '0') : '0';
+    const beneficiarioVal = tInfo === '13' ? (getRadioVal('p-beneficiario') || '') : '';
+    const reintegroVal = (tInfo === '13' ? getRadioVal('p-reintegro') : '') || '0';
+    const semanasPostVal = tInfo === '13' ? ($('p-semanasPost').value || '0') : '0';
+    const diasPostVal = tInfo === '13' ? ($('p-diasPost').value || '0') : '0';
+
     newRow = [
       "", "1", $('p-run').value.trim(), $('p-dv').value.trim().toUpperCase(), cleanTextoSiaper($('p-nombre').value.trim()), 
       $('p-codServicio').value.trim(), cleanTextoSiaper($('p-servicio').value.trim()), pCodDep, 
       pDepNombre, $('p-tipoDoc').value, $('p-numDoc').value.trim(), fISO($('p-fDoc').value), 
       tInfo, fISO($('p-fDesde').value), fISO($('p-fHasta').value), cleanTextoSiaper($('p-comentario').value.trim()), 
-      valorTotalDias, $('p-motivo').value, cleanTextoSiaper($('p-otroMotivo').value.trim()), (tInfo === '9' ? getRadioVal('p-certInde') : ''), 
-      (tInfo === '11' ? $('p-meses').value : ''), (['11','12'].includes(tInfo) ? $('p-dias2').value : ''), 
-      (['11','12'].includes(tInfo) ? $('p-horas2').value : ''), (['11','12'].includes(tInfo) ? $('p-minutos2').value : ''), 
-      (tInfo === '13' ? getRadioVal('p-beneficiario') : ''), (tInfo === '13' ? getRadioVal('p-reintegro') : ''), 
-      (tInfo === '13' ? $('p-semanasPost').value : ''), (tInfo === '13' ? $('p-diasPost').value : '')
+      valorTotalDias, $('p-motivo').value, cleanTextoSiaper($('p-otroMotivo').value.trim()),
+      certIndeVal, mesesVal, dias2Val, horas2Val, minutos2Val, beneficiarioVal, reintegroVal, semanasPostVal, diasPostVal
     ];
 
   } else if(currentTab === 'licencias') {
@@ -817,7 +824,35 @@ $('btnExportar').addEventListener('click', () => {
     header2 = ["", "0", "RUN", "DV", "NOMBRE", "COD SERVICIO", "SERVICIO", "COD DEP", "DEPENDENCIA", "TIPO", "NUMERO", "FECHA", "LISTA", "", "PUNTAJE", "FECHA INICIO", "FECHA TERMINO", "OBSERVACIONES", "TIPODOCDESIGNACION", "NUMERODOCDESIGNACION", "FECHADOCDESIGNACION", "SERVICIODOCDESIG"];
   }
 
-  const fullRows = [header1, header2, ...data];
+  const normalizedData = data.map(rawRow => {
+    const r = [...rawRow];
+    r[0] = "";
+    r[1] = "1";
+    if (currentTab === 'permisos') {
+      const tInfo = String(r[12] || '3');
+      if (!r[7] || r[7] === '-1') { r[7] = '-1'; r[8] = ''; }
+      if (tInfo !== '1' && tInfo !== '12') r[16] = '';
+      if (['3', '9', '11', '13'].includes(tInfo)) r[17] = '-1';
+      r[19] = (tInfo === '9' && String(r[19]) === '1') ? '1' : '0';
+      r[20] = tInfo === '11' ? String(r[20] || '') : '';
+      r[21] = ['11', '12'].includes(tInfo) && r[21] !== '' && r[21] !== undefined ? String(r[21]) : '0';
+      r[22] = ['11', '12'].includes(tInfo) && r[22] !== '' && r[22] !== undefined ? String(r[22]) : '0';
+      r[23] = ['11', '12'].includes(tInfo) && r[23] !== '' && r[23] !== undefined ? String(r[23]) : '0';
+      r[24] = tInfo === '13' ? String(r[24] || '') : '';
+      r[25] = (tInfo === '13' && String(r[25]) === '1') ? '1' : '0';
+      r[26] = (tInfo === '13' && r[26] !== '' && r[26] !== undefined) ? String(r[26]) : '0';
+      r[27] = (tInfo === '13' && r[27] !== '' && r[27] !== undefined) ? String(r[27]) : '0';
+    } else if (currentTab === 'licencias') {
+      r[13] = String(r[13]) === '0' ? '0' : '1';
+      r[14] = String(r[14]) === '1' ? '1' : '0';
+    } else if (currentTab === 'calificaciones') {
+      if (!r[7] || r[7] === '-1') { r[7] = '-1'; r[8] = ''; }
+      r[13] = '';
+    }
+    return r;
+  });
+
+  const fullRows = [header1, header2, ...normalizedData];
 
   // Formateo estricto del contenido separado por comas según instructivo CGR SIAPER
   const csvContent = fullRows.map((row, rIdx) => {

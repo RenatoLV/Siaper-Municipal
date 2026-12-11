@@ -6,6 +6,9 @@
  */
 const APP_CONFIG = Object.freeze({
   spreadsheetId: '1cxHbCdQG0reIwyM-232LpE3R86m-rbc4kE8OGjEitdI',
+  backupRetentionDays: 7,
+  backupProtectedRecordCount: 50,
+  backupCleanupIntervalHours: 24,
   sheets: Object.freeze({
     dotacion: 'DOTACION',
     bajasHistorico: 'BAJASHISTORICO',

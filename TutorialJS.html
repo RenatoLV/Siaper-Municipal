@@ -1,0 +1,187 @@
+<script>
+// Recorrido de sólo lectura: nunca pulsa controles de la app ni cambia sus valores.
+(() => {
+  const layer=$('tutorial-layer'),card=$('tutorial-card'),spot=$('tutorial-highlight');
+  const descriptions={
+    run:'Identifica al funcionario. Puedes escribir el RUT con guion; se separa el DV y se consulta la nómina. El sistema comprueba el dígito verificador antes de guardar o exportar.',
+    dv:'Dígito verificador: 0–9 o K. Debe corresponder al RUN. Un DV incorrecto impide confirmar el registro.',
+    nombre:'Nombre del funcionario consultado en la nómina. Revisa que corresponda al RUN. La exportación prepara el texto en el formato de la planilla.',
+    codServicio:'Código del servicio emisor. Para esta municipalidad se propone 483. No es el RUN del funcionario ni el número del decreto.',
+    servicio:'Nombre del servicio que emite el acto. Debe corresponder al código del servicio.',
+    codDep:'Código de dependencia emisora. Usa -1 cuando el acto no tiene dependencia; en ese caso su nombre se exporta vacío.',
+    dependencia:'Nombre de la dependencia, cuando existe. No lo completes si el código de dependencia es -1.',
+    tipoDoc:'Tipo de acto administrativo. Debe coincidir con el documento registrado en SIAPER, por ejemplo DECRETO MUNICIPAL.',
+    numDoc:'Número del decreto. Cambiarlo aquí NO cambia automáticamente los registros agregados. Al guardar se pide confirmar si todo el lote debe pasar al nuevo documento; para otros funcionarios, inicia un lote nuevo.',
+    fDoc:'Fecha del documento, no del permiso. Debe coincidir con la registrada en SIAPER. Se exporta como dd/mm/aaaa y se comprueba que exista.',
+    tipoInfo:'Define qué beneficio registras y qué campos corresponden: 1 con goce, 3 feriado, 9 deportistas, 10 sin goce, 11 gremial, 12 descanso, 13 posnatal. Las secciones condicionales se muestran según esta elección.',
+    motivo:'Motivo permitido para el tipo elegido. Feriado, deportistas, gremial y posnatal usan -1. No se reemplaza por 0.',
+    fDesde:'Primer día del permiso o feriado. La fecha debe existir y no puede ser posterior a la fecha hasta.',
+    fHasta:'Último día del permiso o feriado. Revisa día, mes y año. El sistema rechaza fechas imposibles o un término anterior al inicio.',
+    totalDias:'Código de días, sólo para tipos 1 y 12: 1 significa medio día, 2 un día, 4 dos días. No es una cantidad decimal. Para feriado legal esta columna se exporta vacía.',
+    otroMotivo:'Descripción adicional cuando consta en el acto. Es opcional según el instructivo; no reemplaza al código de motivo.',
+    comentario:'Observación opcional del permiso. Describe sólo información pertinente al acto.',
+    'p-certInde':'Certificación del Instituto Nacional del Deporte: 1=SÍ, 0=NO. No informado queda vacío y no equivale a NO. Aplica al permiso de deportistas.',
+    meses:'Meses efectivos de permiso gremial: códigos 1 a 12. Este dato corresponde al tipo 11.',
+    dias2:'Días efectivos de permiso gremial o descanso complementario: entero entre 0 y 31. Cero significa que no hay días en esta parte del tiempo.',
+    horas2:'Horas efectivas: entero de 0 a 44. Se informa junto con días y minutos cuando corresponde.',
+    minutos2:'Minutos efectivos: entero de 0 a 59. No uses decimales para representar una fracción de hora.',
+    'p-beneficiario':'Beneficiario posnatal: 1=madre, 2=padre. No se debe atribuir un beneficiario a un feriado legal.',
+    'p-reintegro':'Reintegro laboral de media jornada en el posnatal: 1=SÍ, 0=NO. Debe reflejar el acto.',
+    semanasPost:'Semanas de posnatal: entero entre 0 y 18.',
+    diasPost:'Código de días posnatal: 0=0 días, 1=medio día, 2=un día, hasta 14=siete días. No ingresar una cantidad decimal.',
+    numLic:'Número de la licencia médica. Identifica la licencia; es distinto al número de decreto de los otros módulos.',
+    fEmision:'Fecha de emisión de la licencia. No confundir con la fecha de inicio del reposo.',
+    tipo:'Tipo de licencia médica: selecciona la causal que corresponde al documento, entre los códigos ofrecidos.',
+    fInicio:'Fecha de inicio del reposo o período calificado, según el módulo. Se comprueba que exista y sea anterior o igual al término.',
+    dias:'Número entero positivo de días de reposo. El término se calcula contando el primer día; por ejemplo, tres días desde el 9 terminan el 11.',
+    fTermino:'Último día del reposo o del período calificado. En licencias se calcula automáticamente y debe coincidir con los días informados.',
+    caract:'Características del reposo: total o parcial. Selecciona lo que indica la licencia.',
+    lugar:'Lugar de reposo: domicilio, hospital u otro, según la licencia.',
+    recup:'Recuperabilidad laboral: 1=SÍ, 0=NO. No dejar un código fuera de las opciones ofrecidas.',
+    invalidez:'Inicio de trámite de invalidez: 1=SÍ, 0=NO, según corresponda.',
+    lista:'Lista de calificación: selecciona una de las cuatro listas disponibles según el acto.',
+    puntaje:'Puntaje de la calificación, dentro del rango 0 a 100 configurado en la app. Revisa el valor que figura en el documento.',
+    obs:'Observaciones opcionales del período de calificación.',
+    tDocDesig:'Tipo de documento de designación del funcionario. Es distinto al documento que informa la calificación.',
+    nDocDesig:'Número del documento de designación, según los antecedentes del funcionario.',
+    fDocDesig:'Fecha del documento de designación. Se comprueba el calendario antes de exportar.',
+    servDesig:'Servicio indicado en el documento de designación. Revisa que sea el que corresponde al antecedente.'
+  };
+  let steps=[],index=0,active=false,focused,scroll,snapshots=[],reveals=[];
+  const remember=el=>{if(el && !snapshots.some(s=>s.el===el))snapshots.push({el,classes:el.className,style:el.style.cssText,inert:el.inert,open:el.open,top:el.scrollTop,left:el.scrollLeft});};
+  const add=(section,target,title,text,region='',module='')=>steps.push({section,target,title,text,region,module});
+  function build(){
+    steps=[];
+    add('Inicio','#app-header','Cómo funciona SIAPER RE','Primero completa un funcionario, agrégalo al lote y revisa la lista. Después guarda en nube y descarga el CSV. La descarga funciona aunque haya incidencias y las lista en un aviso. Guardar un lote en esta app no lo carga en Contraloría: el CSV se presenta en SIAPER.');
+    add('Inicio','#btnGuardarNubeDirecto','Dos accesos al mismo guardado','Guardar o Actualizar en la nube es la operación principal. El botón verde del lote y el del panel de historial llaman al mismo guardado: no necesitas usar ambos. Descargar Excel o CSV funciona de forma independiente; usa Guardar en la nube para conservar una copia en el historial.');
+    for(const [mod,label] of [['permisos','Permisos y feriados'],['licencias','Licencias médicas'],['calificaciones','Calificaciones']]){
+      add(label,`[data-tab="${mod}"]`,label,'Cada módulo conserva su formulario y su lote. Puedes elegir esta sección en el tutorial sin alterar el módulo con el que estabas trabajando.','',mod);
+      const seen=new Set();
+      for(const el of $(`form-${mod}`).querySelectorAll('input,select,textarea')){
+        const key=el.type==='radio'?el.name:el.id;if(!key||seen.has(key))continue;seen.add(key);
+        const suffix=el.id.replace(/^[plc]-/,'');
+        const title=el.type==='radio'?({'p-certInde':'Certificación IND','p-beneficiario':'Beneficiario posnatal','p-reintegro':'Reintegro de media jornada'}[key]||key):etiquetaCampo(el);
+        add(label,el,title,descriptions[key]||descriptions[suffix]||'Revisa este dato según el acto administrativo. Forma parte del registro que agregarás a la planilla.','',mod);
+      }
+      if(mod==='permisos')add(label,'#btnSugerirDias','Sugerir días hábiles','Propone el código de días según las fechas. Es una ayuda de cálculo: revisa feriados y lo autorizado por el acto antes de aceptar. No reemplaza la revisión del funcionario.','',mod);
+    }
+    const common=[
+      ['#box-validacion','Revisión del registro','Indica qué falta o está fuera de formato. Selecciona un aviso para ir al campo. La validación del formulario no significa que el registro ya esté guardado.'],
+      ['#validation-show-all','Ver todos los avisos','Amplía la lista de campos pendientes cuando hay más de tres. No modifica datos.'],
+      ['#chk-mantener','Ingreso consecutivo','Mantiene los datos comunes del acto después de agregar un funcionario. Limpia su identidad y los campos individuales para continuar.'],
+      ['#btnAgregar','Agregar registro / Guardar modificación','Agrega la fila a la lista del lote o confirma una edición. Todavía no es el guardado en nube. Revisa el número del documento y la lista antes de continuar.'],
+      ['#btnCancelarEdicion','Cancelar edición','Sale de la edición y limpia el formulario sin aplicar los cambios pendientes a la fila del lote.'],
+      ['#btnLimpiar','Limpiar formulario','Limpia el formulario en pantalla. No es lo mismo que vaciar todos los registros del lote.'],
+      ['#status-local','Borrador local','Incluye los registros y el formulario pendiente en este navegador. Sirve para recuperar una recarga, pero no comparte el trabajo con otros equipos ni sustituye el guardado en nube.'],
+      ['#status-cloud-badge','Estado de nube','Distingue cambios pendientes, guardando, confirmación y error. Espera la confirmación; tener un borrador local no significa estar guardado en la planilla.'],
+      ['#search-records','Buscar dentro del lote','Filtra la lista en pantalla por RUT, nombre o número. No elimina los registros que quedan ocultos.'],
+      ['#mini-extract-list','Lista y edición de funcionarios','Selecciona un registro para editarlo. La X retira esa fila del lote en pantalla; la nube se actualiza sólo al guardar. El sistema protege contra la pérdida de funcionarios del guardado anterior.'],
+      ['#btnGuardarNubeDirecto','Guardar o actualizar en nube','Muestra qué decreto se guardará, su cantidad y el guardado previo. El servidor verifica el contenido y los funcionarios, no sólo la cantidad. Un contenido idéntico no crea otro guardado.'],
+      ['#btnExportar','Descargar CSV oficial','Descarga el CSV del módulo y muestra en un solo aviso todas las incidencias de RUN/DV, fechas y parámetros, sin bloquear el archivo. El guardado en nube se realiza por separado. El archivo contiene los registros agregados, no el formulario pendiente.'],
+      ['#btnExportarExcel','Descargar Excel (.xlsx)','Valida los datos, confirma el guardado y descarga la misma planilla en formato Excel (.xlsx) con las mismas cabeceras y columnas oficiales.'],
+      ['#btnVaciar','Vaciar el lote e iniciar otro','Retira todos los registros del lote en pantalla tras confirmar. Úsalo conscientemente para empezar otro listado. No equivale a borrar un lote guardado del historial.']
+    ];
+    common.forEach(x=>add('Validación y lote',...x));
+    const history=[
+      ['#btn-history-toggle','Abrir progreso e historial','La carpeta abre guardados compartidos, versiones anteriores y recuperación local.'],
+      ['#local-recovery-select','Elegir borrador local','Lista borradores de este navegador. Revisa fecha, módulo y cantidad para elegir el trabajo que necesitas.'],
+      ['#btn-restore-local','Recuperar trabajo local','Recupera registros, formulario y edición pendiente. Antes de reemplazar el trabajo en pantalla se intenta conservar una copia local.'],
+      ['#btn-discard-local','Descartar un borrador','Retira sólo el borrador local seleccionado después de confirmar. No borra la nube.'],
+      ['#btn-clean-local','Limpiar borradores anteriores','Borra copias inactivas de este navegador tras confirmar. Conserva el trabajo de las sesiones activas y los guardados en nube. La limpieza automática se ejecuta cada cinco minutos, con retención de siete días y hasta diez copias inactivas; puede retirar más si falta espacio.'],
+      ['#btn-manual-save','El mismo botón de nube','Este botón hace exactamente lo mismo que el verde junto al lote. Está repetido como acceso cómodo: usa uno de los dos, no ambos.'],
+      ['#btn-save-as-new','Guardar como nuevo lote / copia','Permite enviar el trabajo sin reutilizar el vínculo local anterior. El servidor revisa el documento: no crea una copia idéntica ni permite omitir funcionarios. Un cambio de decreto debe confirmarse expresamente.'],
+      ['#history-search','Buscar documentos','Busca sobre los resúmenes cargados, incluidas sus versiones. Filtrar no borra ni guarda datos.'],
+      ['#history-module','Filtrar módulo','Separa permisos, licencias y calificaciones en el historial.'],
+      ['#history-order','Orden del historial','Ordena los documentos por fecha de guardado. El guardado actual permanece como principal y los respaldos quedan dentro del desplegable.'],
+      ['#history-refresh','Actualizar la lista','Consulta nuevamente el servidor para ver el trabajo de otros funcionarios. No guarda el lote en pantalla.'],
+      ['#history-list','Guardado actual y versiones anteriores','Cada documento muestra su lote actual. La flecha «Ver guardados anteriores» abre las versiones conservadas. Compara cantidades y fechas: una versión pequeña no reemplaza automáticamente a una completa.'],
+      ['.history-previous summary','Ver guardados anteriores','Despliega las versiones del mismo documento, con su fecha y cantidad. Si aún no hay versiones, la tarjeta lo indica.'],
+      ['.history-previous .restore','Recuperar una copia anterior','Trae esa versión al lote de trabajo como copia; no sobrescribe inmediatamente el guardado actual. El trabajo previo se intenta respaldar localmente.'],
+      ['.history-menu summary','Más acciones del documento','El botón de tres puntos reúne las opciones de eliminación. Eliminar guardado actual conserva una copia en Respaldos; Borrar todo el documento elimina definitivamente el actual y sus anteriores del historial. Ambas acciones piden confirmación.'],
+      ['#history-ingreso','Filtrar por ingreso en SIAPER','Elige Todos los estados, Ya ingresados o Pendientes de ingreso. La marca se guarda en la nube para todos los equipos.'],
+      ['.history-ingreso-control','Marcar un decreto como ingresado','Marca el check cuando ya ingresaste el documento en SIAPER: se pinta verde junto con sus versiones. Desmárcalo para devolverlo a pendiente. Es una clasificación manual; no realiza el ingreso en SIAPER. La selección para borrar sigue siendo independiente.'],
+      ['#history-backups','Solo respaldos y eliminados','Muestra también documentos que ya no tienen un lote activo. Los anteriores de documentos activos ya están disponibles en su desplegable habitual.'],
+      ['#history-retention-note','Retención y mantenimiento','Tras 7 días se pueden retirar respaldos redundantes de menos de 50 registros, sólo si todas sus filas están contenidas en otra versión del mismo documento. Los respaldos de 50 o más se conservan, además del contenido exclusivo y al menos un anterior. La planilla tiene además el menú SIAPER · Mantenimiento.'],
+      ['#history-select-visible','Seleccionar guardados','Marca los guardados visibles para borrarlos juntos. Abre Ver guardados anteriores para seleccionar sus versiones. Puedes marcar o desmarcar cada tarjeta. Cambiar filtros o actualizar limpia la selección.'],
+      ['#history-delete-selected','Borrar seleccionados definitivamente','Muestra los documentos y cantidades que se eliminarán antes de confirmar. Esta acción no crea otra copia en Respaldos y no se puede deshacer desde la aplicación. El botón Borrar todo el documento de cada decreto elimina el actual y todos sus anteriores del historial, incluso los ocultos por un filtro.'],
+      ['#history-more','Mostrar más documentos','Presenta otro bloque del historial. No hay un tope de 50 guardados; la carga visual por bloques mantiene cómoda la navegación.'],
+      ['#btn-history-close','Cerrar el panel','Vuelve al formulario sin modificar el lote. También puedes usar Escape fuera del tutorial.']
+    ];
+    history.forEach(x=>add('Nube e historial',...x,'history'));
+    add('Accesibilidad','#btn-a11y-toggle','Herramientas de accesibilidad','El icono de accesibilidad abre ajustes visuales. Cambian la presentación, no los datos ni los códigos exportados.','a11y');
+    const help=['Cerrar el panel de accesibilidad.','Reduce el tamaño del texto.','Aumenta el tamaño del texto.','Cambia a una fuente alternativa más legible.','Aumenta el grosor del texto.','Aumenta el espacio entre letras y palabras.','Aumenta el espacio entre líneas.','Activa un puntero grande.','Activa alto contraste.'];
+    Array.from($('a11y-panel').querySelectorAll('button')).forEach((el,i)=>add('Accesibilidad',el,el.getAttribute('aria-label')||el.textContent.trim(),help[i]||'Ajuste visual que no modifica el contenido de los registros.','a11y'));
+    add('Final','#btnGuardarNubeDirecto','Tu rutina de trabajo','1. Completa y valida al funcionario.\n2. Agrégalo y revisa el lote.\n3. Usa uno de los dos accesos al guardado en nube.\n4. Espera la confirmación y revisa el historial.\n5. Descarga el CSV y preséntalo en SIAPER.\nPuedes repetir esta guía cuando quieras.');
+  }
+  function resetView(){
+    reveals.forEach(el=>el.classList.remove('tutorial-reveal'));reveals=[];
+    for(const s of snapshots){if(s.el.matches('form,.tab-btn,#history-panel,#a11y-panel,#history-overlay')){s.el.className=s.classes;s.el.style.cssText=s.style;}}
+  }
+  function position(){
+    if(!active)return;
+    const step=steps[index];let el=typeof step.target==='string'?document.querySelector(step.target):step.target;
+    if(!el||!el.isConnected||!el.getClientRects().length)el=step.region==='history'?$('history-list'):$('app-header');
+    const r=el.getBoundingClientRect(),w=innerWidth,h=innerHeight,pad=5;
+    Object.assign(spot.style,{left:Math.max(3,r.left-pad)+'px',top:Math.max(3,r.top-pad)+'px',width:Math.max(10,Math.min(w-6,r.right+pad)-Math.max(3,r.left-pad))+'px',height:Math.max(10,Math.min(h-6,r.bottom+pad)-Math.max(3,r.top-pad))+'px'});
+    const cw=card.offsetWidth,ch=card.offsetHeight;
+    let left=w-cw-16,top=r.bottom+14;
+    if(w>850 && r.right+cw+24<w){left=r.right+18;top=r.top;}
+    else if(w>850 && r.left-cw-24>0){left=r.left-cw-18;top=r.top;}
+    else if(top+ch>h-12)top=r.top-ch-14;
+    Object.assign(card.style,{left:Math.max(12,Math.min(left,w-cw-12))+'px',top:Math.max(12,Math.min(top,h-ch-12))+'px'});
+  }
+  function show(n){
+    if(!active)return;index=Math.max(0,Math.min(n,steps.length-1));resetView();const step=steps[index];
+    if(step.module){
+      qa('.tab-content').forEach(el=>el.classList.toggle('hidden',el.id!=='form-'+step.module));
+      qa('.tab-btn').forEach(el=>el.classList.toggle('active',el.dataset.tab===step.module));
+    }
+    $('history-panel').style.transition='none';$('a11y-panel').style.transition='none';
+    $('history-panel').style.transform=step.region==='history'?'translateX(0)':'translateX(-100%)';
+    $('a11y-panel').style.transform=step.region==='a11y'?'translateX(0)':'translateX(-100%)';
+    $('history-overlay').classList.add('hidden');
+    let el=typeof step.target==='string'?document.querySelector(step.target):step.target;
+    if(!el||!el.isConnected)el=step.region==='history'?$('history-list'):$('app-header');
+    for(let node=el;node&&node!==document.body;node=node.parentElement){
+      if(node.classList.contains('cond-wrap')||node.classList.contains('hidden')||(node===el&&getComputedStyle(node).display==='none')){remember(node);node.classList.add('tutorial-reveal');reveals.push(node);}
+      if(node.tagName==='DETAILS'){remember(node);node.open=true;}
+    }
+    $('tutorial-title').textContent=step.title;$('tutorial-description').textContent=step.text;
+    $('tutorial-progress').textContent=`Paso ${index+1} de ${steps.length}`;$('tutorial-section').value=step.section;
+    $('tutorial-prev').disabled=index===0;$('tutorial-next').textContent=index===steps.length-1?'Terminar ✓':'Siguiente →';
+    el.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});position();$('tutorial-title').focus({preventScroll:true});
+  }
+  function keydown(e){
+    if(!active)return;
+    e.stopImmediatePropagation();
+    if(e.key==='Escape'){e.preventDefault();stop();return;}
+    if(e.key==='Tab'){
+      const els=Array.from(card.querySelectorAll('button:not([disabled]),select'));
+      const first=els[0],last=els[els.length-1];
+      if(e.shiftKey&&(document.activeElement===first||document.activeElement===$('tutorial-title'))){e.preventDefault();last.focus();}
+      else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}
+    }
+    if(e.target.tagName!=='SELECT'&&['ArrowRight','ArrowLeft'].includes(e.key)){e.preventDefault();show(index+(e.key==='ArrowRight'?1:-1));}
+  }
+  function start(){
+    if(active)return;
+    if(guardadoEnCurso||historyBusy||!$('app-modal').classList.contains('hidden')){showToast('Termina la operación o cierra el aviso antes de iniciar la guía.','ℹ️');return;}
+    build();active=true;focused=document.activeElement;scroll={x:scrollX,y:scrollY};snapshots=[];reveals=[];
+    qa('form,.tab-btn,.module-navigation,#history-panel,#history-scroll,#a11y-panel,#history-overlay').forEach(remember);
+    for(const el of document.body.children){if(el===layer)continue;remember(el);el.inert=true;}
+    const sections=Array.from(new Set(steps.map(s=>s.section)));$('tutorial-section').replaceChildren();
+    for(const section of sections){const o=document.createElement('option');o.value=section;o.textContent=section;$('tutorial-section').append(o);}
+    layer.hidden=false;document.addEventListener('keydown',keydown,true);window.addEventListener('resize',position);document.addEventListener('scroll',position,true);show(0);
+  }
+  function stop(){
+    if(!active)return;active=false;reveals.forEach(el=>el.classList.remove('tutorial-reveal'));
+    for(const s of snapshots){s.el.className=s.classes;s.el.style.cssText=s.style;s.el.inert=s.inert;if(s.el.tagName==='DETAILS')s.el.open=s.open;s.el.scrollTop=s.top;s.el.scrollLeft=s.left;}
+    layer.hidden=true;document.removeEventListener('keydown',keydown,true);window.removeEventListener('resize',position);document.removeEventListener('scroll',position,true);
+    window.scrollTo(scroll.x,scroll.y);if(focused&&focused.isConnected)focused.focus({preventScroll:true});
+  }
+  $('btn-tutorial').addEventListener('click',start);$('tutorial-close').addEventListener('click',stop);
+  $('tutorial-prev').addEventListener('click',()=>show(index-1));$('tutorial-next').addEventListener('click',()=>index===steps.length-1?stop():show(index+1));
+  $('tutorial-section').addEventListener('change',e=>show(steps.findIndex(s=>s.section===e.target.value)));
+  window.SiaperTutorial={start,stop,next:()=>show(index+1),previous:()=>show(index-1),get steps(){return steps.slice();},get active(){return active;}};
+})();
+</script>

@@ -11,3 +11,14 @@ function doGet() {
 function include(filename) {
   return HtmlService.createHtmlOutputFromFile(filename).getContent();
 }
+
+/** Punto de entrada explícito del check del historial para google.script.run. */
+function actualizarEstadoIngreso(solicitudJson) {
+  try {
+    const solicitud = JSON.parse(solicitudJson);
+    exigirEmision_(solicitud && typeof solicitud === 'object', 'INVALID_STATUS', 'Solicitud de categoría inválida.');
+    return establecerIngresoDocumento(solicitud.clave, solicitud.ingresado, solicitud.revision);
+  } catch (error) {
+    return falloEmision_(error, 'actualizar estado de ingreso');
+  }
+}

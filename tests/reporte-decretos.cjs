@@ -1,0 +1,136 @@
+const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
+const path = require('node:path');
+const { backend, Sheet, row, payload } = require('./persistencia.cjs');
+const env = backend(), b = env.context;
+b.Utilities.formatDate = (date, zone) => new Intl.DateTimeFormat('es-CL', { timeZone: zone, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(date);
+vm.runInContext(fs.readFileSync('ReporteDecretos.js', 'utf8'), b);
+vm.runInContext(fs.readFileSync('Mantenimiento.js', 'utf8'), b);
+const headers = ['DATOS_JSON', 'FECHA', 'EMISION_ID', 'MODULO', 'CANTIDAD'];
+const rows = [headers];
+const a = row('permisos', '2506'), otroServicio = a.slice(), otraFecha = a.slice();
+otroServicio[5] = '999'; otraFecha[11] = '09/10/2026';
+a[6] = 'SERVICIO <script>alert("x")</script>';
+const registro = (datos, mod = 'permisos') => [JSON.stringify(payload({ modulo: mod, datos })), '', 'id-' + rows.length, mod, 999];
+rows.push(registro([a, a, row('permisos', '2507')]));
+rows.push(registro([a, otroServicio, otraFecha]));
+const grande = row('calificaciones', '900'); grande[4] = 'N'.repeat(41000);
+const raw = JSON.stringify(payload({ modulo: 'calificaciones', datos: [grande] }));
+rows.push([raw.slice(0, 40000), '', 'id-grande', 'calificaciones', 1, 'SIAPER_CHUNK:' + raw.slice(40000)]);
+rows.push(registro([row('licencias', '123')], 'licencias'));
+rows.push(['JSON ilegible', '', 'id-error', 'permisos', 500]);
+rows.push(registro([]));
+env.sheets.set('Emisiones', new Sheet('Emisiones', rows));
+env.sheets.set('EmisionesRespaldo', new Sheet('EmisionesRespaldo', [headers, registro([a, a, a])]));
+env.sheets.set('EmisionesEstado', new Sheet('EmisionesEstado', [
+  ['DOCUMENTO_CLAVE', 'YA_INGRESADO', 'ESTADO_FECHA', 'ESTADO_REVISION'],
+  [b.claveDocumento_('permisos', a), true, new Date('2026-11-12T15:00:00Z'), 1],
+  [b.claveDocumento_('calificaciones', grande), 'true', '2026-11-12T15:00:00Z', 1],
+  [b.claveDocumento_('permisos', otroServicio), false, '2026-11-12T14:00:00Z', 2],
+  [b.claveDocumento_('permisos', row('permisos', 'NO ACTIVO')), true, '', 1]
+]));
+const antes = JSON.stringify([...env.sheets]);
+const r = b.construirReporteDecretos_(env.ss);
+assert.equal(r.lotes, 5);
+assert.equal(r.registros, 8, 'Contar registros reales del JSON, sin sumar respaldos ni confiar en CANTIDAD');
+assert.equal(r.personas, 1);
+assert.equal(r.documentos.length, 6, 'Separar documentos por módulo, servicio, número y fecha');
+assert.equal(r.ingresados, 2);
+assert.equal(r.pendientes, 4);
+assert.equal(r.registrosIngresados, 4);
+assert.equal(r.registrosPendientes, 4);
+assert.equal(r.ingresados + r.pendientes, r.documentos.length);
+assert.equal(r.registrosIngresados + r.registrosPendientes, r.registros);
+const permisos = r.modulos.find(m => m.modulo === 'permisos');
+assert.equal(permisos.ingresados, 1);
+assert.equal(permisos.pendientes, 3);
+assert.equal(permisos.registrosIngresados, 3);
+assert.equal(permisos.registrosPendientes, 3);
+const sinEstados = b.construirReporteDecretos_({ getSheetByName: name => name === 'EmisionesEstado' ? null : env.ss.getSheetByName(name) });
+assert.equal(sinEstados.ingresados, 0);
+assert.equal(sinEstados.pendientes, 6, 'Sin marca los documentos son pendientes');
+assert.equal(sinEstados.registrosPendientes, 8);
+assert.deepEqual(Array.from(r.ilegibles), [6]);
+assert.deepEqual(Array.from(r.vacios), [7]);
+const decreto = r.documentos.find(d => d.numero === '2506' && d.fecha === a[11] && d.servicio.startsWith('483'));
+assert.equal(decreto.registros, 3);
+assert.equal(decreto.ingresado, true);
+assert.equal(decreto.personas, 1);
+assert(decreto.estadoFecha.includes('2026-11-12'));
+assert.deepEqual(Array.from(decreto.filas), [2, 3]);
+assert(r.documentos.some(d => d.tipo === 'LICENCIA MÉDICA' && d.numero === '123'));
+const html = b.renderizarReporteDecretos_(r);
+assert(html.includes('Total parcial'));
+assert(html.includes('&lt;script&gt;'));
+assert(!html.includes('<script>alert("x")</script>'));
+assert.equal(JSON.stringify([...env.sheets]), antes, 'El reporte no puede modificar los datos');
+assert.equal(b.construirReporteDecretos_({ getSheetByName: () => null }).registros, 0);
+// El onOpen simple no debe depender de openById (que requiere autorización).
+b.SpreadsheetApp.openById = () => { throw new Error('No usar openById en onOpen'); };
+b.SpreadsheetApp.getActiveSpreadsheet = () => env.ss;
+let mostrado, menu = [];
+b.HtmlService = { createHtmlOutput(content) { return { content, setWidth() { return this; }, setHeight() { return this; } }; } };
+b.SpreadsheetApp.getUi = () => ({ createMenu() { return { addItem(label, fn) { menu.push(fn); return this; }, addToUi() {} }; }, showModelessDialog(output) { mostrado = output.content; } });
+b.onOpen();
+assert(mostrado.includes('2506'));
+assert(menu.includes('mostrarReporteDecretos'));
+assert.equal(JSON.stringify([...env.sheets]), antes);
+console.log('OK Reporte: documentos mezclados, fragmentos, conteo real, filas de origen, errores, vacíos y onOpen sin escrituras ni autorización externa');
+
+(async () => {
+  const deps = process.env.SIAPER_NODE_MODULES || path.join(require('node:os').homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules');
+  const { chromium } = require(path.join(deps, 'playwright'));
+  const browser = await chromium.launch({ channel: 'msedge', headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1080, height: 650 } });
+    const errors = []; page.on('pageerror', e => errors.push(e.message));
+    await page.setContent(html);
+    assert.equal(await page.locator('#documentos tbody tr').count(), 6);
+    await page.locator('#busqueda').fill('900');
+    assert.equal(await page.locator('#documentos tbody tr:visible').count(), 1);
+    await page.locator('#busqueda').fill('no existe');
+    assert(await page.locator('#sin-resultados').isVisible());
+    await page.locator('#busqueda').fill('');
+    assert.equal(await page.locator('#documentos tbody tr:visible').count(), 6);
+    assert.equal(await page.locator('.tarjeta strong').nth(2).innerText(), '8');
+    assert.equal(await page.locator('[role="progressbar"]').getAttribute('aria-valuenow'), '33');
+    await page.locator('#filtro-estado').selectOption('ingresado');
+    assert.equal(await page.locator('#documentos tbody tr:visible').count(), 2);
+    assert((await page.locator('#resultado').innerText()).includes('4 registros'));
+    await page.locator('#filtro-modulo').selectOption('permisos');
+    assert.equal(await page.locator('#documentos tbody tr:visible').count(), 1);
+    assert((await page.locator('#resultado').innerText()).includes('3 registros'));
+    await page.locator('#filtro-estado').selectOption('pendiente');
+    assert.equal(await page.locator('#documentos tbody tr:visible').count(), 3);
+    await page.locator('#busqueda').fill('2507');
+    assert.equal(await page.locator('#documentos tbody tr:visible').count(), 1);
+    await page.locator('#busqueda').fill('');
+    await page.locator('#filtro-estado').selectOption('');
+    await page.locator('#filtro-modulo').selectOption('');
+    await page.evaluate(() => { window.print = () => { window.__imprimio = true; }; });
+    await page.locator('#imprimir').click();
+    assert(await page.evaluate(() => window.__imprimio));
+    fs.mkdirSync('tmp', { recursive: true });
+    await page.screenshot({ path: 'tmp/reporte-decretos.png', fullPage: true });
+    await page.locator('#filtro-estado').selectOption('pendiente');
+    await page.emulateMedia({ media: 'print' });
+    assert((await page.locator('#alcance-impresion').innerText()).includes('Faltantes por ingresar'));
+    assert.equal(await page.locator('.print-header').isVisible(), true);
+    assert.equal(await page.locator('#documentos tbody tr:visible').count(), 4, 'El PDF respeta el filtro seleccionado');
+    const bounds = await page.locator('#documentos').evaluate(el => ({ table: el.getBoundingClientRect().width, container: el.parentElement.getBoundingClientRect().width }));
+    assert(bounds.table <= bounds.container, 'La tabla impresa debe caber en el ancho disponible');
+    await page.pdf({ path: 'tmp/reporte-decretos-formato.pdf', preferCSSPageSize: true, printBackground: false });
+    // Verificar también el formato con varias páginas y todos los documentos.
+    const largo = JSON.parse(JSON.stringify(r));
+    largo.ilegibles = []; largo.vacios = [];
+    largo.documentos = Array.from({ length: 60 }, (_, i) => ({ ...r.documentos[i % r.documentos.length], numero: String(3000 + i), servicio: '483 · MUNICIPALIDAD DE COQUIMBO' }));
+    largo.ingresados = largo.documentos.filter(d => d.ingresado).length;
+    largo.pendientes = largo.documentos.length - largo.ingresados;
+    largo.registros = largo.documentos.reduce((n,d) => n+d.registros, 0);
+    largo.registrosIngresados = largo.documentos.reduce((n,d) => n+(d.ingresado ? d.registros : 0), 0);
+    largo.registrosPendientes = largo.registros-largo.registrosIngresados;
+    await page.setContent(b.renderizarReporteDecretos_(largo));
+    await page.pdf({ path: 'tmp/reporte-decretos-multipagina.pdf', preferCSSPageSize: true, printBackground: false });
+    assert.deepEqual(errors, []);
+    console.log('OK Reporte en navegador: estados, filtros combinados, subtotales, avance e impresión');
+  } finally { await browser.close(); }
+})().catch(e => { console.error(e); process.exitCode = 1; });

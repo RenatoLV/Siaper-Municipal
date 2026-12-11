@@ -8,6 +8,7 @@ SIAPER conserva Google Apps Script, HTML/CSS/JavaScript y Google Sheets. No inco
 | WebApp.js | doGet e inclusión de parciales. |
 | FuncionarioRepository.js | Búsqueda en DOTACION y BAJASHISTORICO; RUN validado antes de construir búsquedas. |
 | EmisionesRepository.js | Versiones, lock, guardado idempotente, respaldo previo, historial y recuperación. |
+| ReporteDecretos.js | Reporte de documentos y conteos reales al abrir Sheets, sin escrituras ni mantenimiento. |
 | ClienteApiJS.html | Adaptador de google.script.run, errores, timeout de lecturas, caché de nómina de cinco minutos. |
 | LogicaJS.html | Formularios, ModuleConfig, validación estructurada, modo de edición por módulo y CSV existente. |
 | CargaJS.html | Borradores por sesión, snapshots de guardado, recuperación, historial y estados de nube. |
@@ -43,7 +44,7 @@ LocalStorage depende del navegador y su perfil, no viaja a otros equipos y puede
 
 ## CSV
 
-Los códigos 5, 7 y 1, encabezados, orden de columnas, BOM UTF-8, línea `sep=,`, comas, escape de comillas y saltos CRLF se conservan. La descarga espera la confirmación del guardado del snapshot. Las pruebas comparan la lógica de encabezados y formateo con el commit previo `4f397fa` y prueban una descarga real en navegador.
+Excel y CSV se descargan directamente con el lote actual, sin depender del guardado en nube. Las incidencias de todos los registros se muestran juntas en un aviso después de iniciar la descarga; ninguna bloquea el archivo. Se conservan los códigos 5, 7 y 1, encabezados, orden de columnas, comas, escape de comillas y saltos CRLF. El CSV usa ANSI sin BOM ni línea `sep=,`. El guardado en nube se realiza por separado.
 
 ## Pruebas
 
@@ -57,3 +58,19 @@ El runtime Node se usa sólo para pruebas locales. La aplicación sigue ejecutá
 Se eliminó `historialLimit` de Config.js. El backend devuelve todos los resúmenes disponibles. La interfaz limita únicamente los elementos renderizados en cada bloque a 24 y permite mostrar más hasta completar los resultados; búsqueda, filtro por módulo y orden operan sobre la colección completa en memoria. El índice original se conserva después de filtrar y ordenar para que Restaurar y Eliminar apunten al lote correcto.
 
 La UI utiliza CSS adicional sin frameworks nuevos. La validación devuelve total de requisitos y completados y diferencia pendientes de errores revisados. Los paneles fuera de pantalla son `inert`, el historial tiene fondo modal, y el foco se mantiene dentro de los paneles abiertos. Se conservan los controles e IDs previos.
+
+## Categoría de ingreso en SIAPER
+
+El historial permite marcar manualmente cada documento como «Ya ingresado en SIAPER» (verde) o pendiente, buscar por esa categoría y filtrar ambos estados. La marca no envía datos a SIAPER. Es independiente de la selección para borrar y se aplica al documento completo, incluidas sus versiones anteriores y respaldos.
+
+La hoja `EmisionesEstado` conserva `DOCUMENTO_CLAVE`, `YA_INGRESADO`, `ESTADO_FECHA` y `ESTADO_REVISION`. Se crea automáticamente al clasificar el primer documento. La clave distingue módulo, servicio, tipo, número y fecha; las licencias usan número y fecha de emisión. Los documentos sin categoría previa aparecen pendientes. Las escrituras usan el lock y una revisión para impedir que una sesión desactualizada sobrescriba otra. No modifica el JSON, la versión del guardado ni las columnas exportadas a Excel/CSV. Al guardar otra versión del mismo decreto se conserva la categoría. Un nuevo documento tiene su propia categoría.
+
+Validación: `node tests/estado-ingreso.cjs` y `node tests/interfaz.cjs` (marcar/desmarcar, persistencia, colores, versiones y filtros).
+
+## Aviso por calidad ADM de fondos
+
+La búsqueda lee `DOTACION!D` (Calidad (Grupo)) y devuelve `calidad` y `esAdmFondos`. Reconoce ADMINISTRACION DE FONDOS y ADM DE FONDOS, ignorando tildes, mayúsculas, puntos y espacios repetidos. En BAJASHISTORICO la columna D sigue siendo Motivo; no se interpreta como calidad.
+
+En Permisos, Licencias y Calificaciones se muestra «Funcionario calidad ADM de fondos» antes de completar el nombre. «Continuar ingreso» completa al funcionario; «Cancelar» o Escape vacían RUN, DV y nombre, actualizan el borrador local y devuelven el foco al RUN. Los campos comunes del documento y los registros ya incorporados se conservan. Cada consulta, incluida la respuesta en caché, exige confirmar nuevamente. Las respuestas y decisiones obsoletas no cambian otro RUT o módulo.
+
+Validación: `node tests/adm-fondos.cjs` comprueba la lectura de calidad, prioridad de activos, cancelación, Escape, continuación, caché y otros grupos en los tres módulos con navegador real.

@@ -1,0 +1,78 @@
+<script>
+// Sólo administra claves de SIAPER. Las sesiones activas nunca se purgan.
+const BorradoresLocales = (() => {
+    const prefix = 'siaper_borrador_v2_', legacy = 'siaper_autosave_v1', leasePrefix = 'siaper_sesion_v1_';
+    const maxCopias = 10, maxCaracteres = 1800000, edadMaxima = 7 * 86400000;
+    let actual;
+    const propias = key => key === legacy || key.startsWith(prefix);
+    function entradas() {
+        return Object.keys(localStorage).filter(propias).map(key => {
+            const raw = localStorage.getItem(key);
+            let fecha = 0;
+            try { fecha = Date.parse(JSON.parse(raw).date) || 0; } catch (_) {}
+            return { key, raw, fecha };
+        }).sort((a,b) => b.fecha-a.fecha || a.key.localeCompare(b.key));
+    }
+    function protegida(key) {
+        return key === actual || Number(localStorage.getItem(leasePrefix + key)) > Date.now();
+    }
+    function limpiar(forzar = false, reservar = '') {
+        const lista = entradas();
+        let total = lista.reduce((n,e) => n+e.raw.length,0), conservadas = 0, retiradas = 0;
+        for (const e of lista) {
+            if (protegida(e.key)) continue;
+            conservadas++;
+            if (e.key === reservar) continue;
+            if (forzar || (e.fecha && Date.now()-e.fecha > edadMaxima) || conservadas > maxCopias) {
+                localStorage.removeItem(e.key); total -= e.raw.length; retiradas++;
+            }
+        }
+        // El presupuesto es compartido por los borradores, no por toda la página.
+        for (const e of lista.slice().reverse()) {
+            if (total <= maxCaracteres) break;
+            if (protegida(e.key) || e.key === reservar || localStorage.getItem(e.key) === null) continue;
+            localStorage.removeItem(e.key); total -= e.raw.length; retiradas++;
+        }
+        Object.keys(localStorage).filter(k => k.startsWith(leasePrefix)).forEach(k => {
+            if (Number(localStorage.getItem(k)) <= Date.now()) localStorage.removeItem(k);
+        });
+        return retiradas;
+    }
+    function escribir(key, value) {
+        limpiar(false, key);
+        try { localStorage.setItem(key,value); }
+        catch (error) {
+            if (error.name !== 'QuotaExceededError' && error.name !== 'NS_ERROR_DOM_QUOTA_REACHED') throw error;
+            // Libera primero las copias inactivas más antiguas y reintenta.
+            const candidatos = entradas().reverse().filter(e => e.key !== key && !protegida(e.key));
+            for (const e of candidatos) {
+                localStorage.removeItem(e.key);
+                try { localStorage.setItem(key,value); limpiar(false,key); return; }
+                catch (retry) { if (retry.name !== 'QuotaExceededError' && retry.name !== 'NS_ERROR_DOM_QUOTA_REACHED') throw retry; }
+            }
+            throw error;
+        }
+        limpiar(false,key);
+    }
+    const comparable = parsed => JSON.stringify(Object.assign({}, parsed, { date: '' }));
+    function conservar(parsed, crearId) {
+        const contenido = comparable(parsed);
+        // La segunda comprobación de una recuperación no crea otra copia idéntica.
+        const existente = entradas().find(e => {
+            if (e.key === actual || protegida(e.key)) return false;
+            try { return comparable(JSON.parse(e.raw)) === contenido; } catch (_) { return false; }
+        });
+        escribir(existente ? existente.key : prefix + crearId(), JSON.stringify(parsed));
+    }
+    function latido() { localStorage.setItem(leasePrefix + actual, String(Date.now()+10*60000)); }
+    function iniciar(key) {
+        actual = key;
+        limpiar(); latido();
+        setInterval(() => { try { latido(); } catch (_) {} }, 60000);
+        setInterval(() => { try { limpiar(); } catch (_) {} }, 5*60000);
+        window.addEventListener('pagehide', () => { try { localStorage.removeItem(leasePrefix + actual); } catch (_) {} });
+        document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { try { latido(); } catch (_) {} } });
+    }
+    return { iniciar, escribir, conservar, limpiar, entradas };
+})();
+</script>

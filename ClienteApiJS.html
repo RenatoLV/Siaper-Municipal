@@ -9,7 +9,7 @@ function llamarSiaper(methode, args, onSuccess, onFailure) {
   };
   // Sólo las lecturas pueden expirar localmente. Una escritura sigue en curso
   // hasta recibir confirmación; nunca se reintenta automáticamente.
-  const lectura = ['buscarFuncionarioPorRUT', 'obtenerHistorialEmisiones', 'obtenerEmisionPorId'].includes(methode);
+  const lectura = ['buscarFuncionarioPorRUT', 'obtenerCatalogoFuncionarios', 'validarAdmFondosPorRuts', 'obtenerHistorialEmisiones', 'obtenerEmisionPorId', 'prepararGuardadoEmision', 'prepararEliminacionGuardados'].includes(methode);
   const timer = lectura ? setTimeout(() => finalizar(fail, { errorCode: 'TIMEOUT', message: 'La consulta demoró demasiado. Vuelve a intentar.' }), 25000) : null;
   try {
     const runner = google.script.run.withSuccessHandler(function(res) {
@@ -19,32 +19,371 @@ function llamarSiaper(methode, args, onSuccess, onFailure) {
       console.error('[SIAPER][' + methode + ']', error);
       finalizar(fail, { errorCode: 'CONNECTION', message: 'No fue posible confirmar la operación. Conserva tu trabajo y vuelve a intentar.' });
     });
-    runner[methode].apply(runner, args);
-  } catch (error) { finalizar(fail, { errorCode: 'CONNECTION', message: 'No fue posible contactar al servidor.' }); }
+    if (typeof runner[methode] !== 'function') {
+      finalizar(fail, { errorCode: 'STALE_CLIENT', message: 'Esta pestaña no tiene disponible la función actualizada. Recarga la página completa con Ctrl+F5 y vuelve a marcar el documento.' });
+      return;
+    }
+    if (methode === 'actualizarEstadoIngreso') runner.actualizarEstadoIngreso(args[0]);
+    else runner[methode].apply(runner, args);
+  } catch (error) {
+    console.error('[SIAPER][' + methode + '][inicio de llamada]', error);
+    finalizar(fail, { errorCode: 'CONNECTION', message: 'No fue posible iniciar la llamada ' + methode + '. Recarga la página con Ctrl+F5. Si continúa, revisa que la sesión de Google siga activa.' });
+  }
 }
+const NominaLocal = (() => {
+  const DB_NAME = 'siaper_nomina_db';
+  const DB_VERSION = 1;
+  const STORE_NAME = 'catalogo';
+  const RECORD_ID = 'funcionarios_v1';
+  const TTL_MS = 30 * 60 * 1000;
+
+  let cargado = false;
+  let idbListo = false;
+  let sincronizando = false;
+  let catalogoCompatible = true;
+  let actualizadoEn = 0;
+  let ultimoError = '';
+  let syncPromesa = null;
+  let initPromesa = null;
+  const mapaPorRut = new Map();
+  let listaCatalogo = [];
+  const listeners = new Set();
+
+  function normalizarTexto(texto) {
+    return String(texto || '')
+      .toUpperCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^A-Z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function hidratar(raw) {
+    if (!Array.isArray(raw) || raw.length < 3) return null;
+    const rut = String(raw[0] || '').trim();
+    const dv = String(raw[1] || '').trim().toUpperCase();
+    const nombre = String(raw[2] || '').trim();
+    if (!rut) return null;
+    const desvinculado = raw[3] === 1 || raw[3] === true;
+    const detalle = String(raw[4] || '').trim();
+    const item = { encontrado: true, desvinculado, nombre, rut, dv };
+    if (desvinculado) {
+      item.motivoBaja = detalle || 'Sin motivo especificado';
+    } else {
+      item.calidad = detalle;
+      item.esAdmFondos = raw[5] === 1 || raw[5] === true;
+      item.tieneHistorialBaja = raw[6] === 1 || raw[6] === true;
+    }
+    const nombreBuscable = normalizarTexto(nombre);
+    return {
+      item,
+      nombreBuscable,
+      busqueda: nombreBuscable + ' ' + rut + ' ' + rut + '-' + dv
+    };
+  }
+
+  function cargarEnMemoria(items, ts) {
+    mapaPorRut.clear();
+    const nuevaLista = [];
+    for (let i = 0; i < items.length; i++) {
+      const entry = hidratar(items[i]);
+      if (!entry || mapaPorRut.has(entry.item.rut)) continue;
+      mapaPorRut.set(entry.item.rut, entry);
+      nuevaLista.push(entry);
+    }
+    listaCatalogo = nuevaLista;
+    cargado = true;
+    actualizadoEn = Number(ts) || Date.now();
+    ultimoError = '';
+  }
+
+  function estado() {
+    return {
+      cargada: cargado,
+      cantidad: listaCatalogo.length,
+      actualizadoEn,
+      sincronizando,
+      compatible: catalogoCompatible,
+      error: ultimoError
+    };
+  }
+
+  function notificar() {
+    const snap = estado();
+    listeners.forEach(fn => { try { fn(snap); } catch (_) {} });
+  }
+
+  function abrirDb() {
+    return new Promise(resolve => {
+      if (typeof indexedDB === 'undefined') { resolve(null); return; }
+      try {
+        const req = indexedDB.open(DB_NAME, DB_VERSION);
+        req.onupgradeneeded = event => {
+          const db = event.target.result;
+          if (!db.objectStoreNames.contains(STORE_NAME)) {
+            db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+          }
+        };
+        req.onsuccess = event => resolve(event.target.result);
+        req.onerror = () => resolve(null);
+        req.onblocked = () => resolve(null);
+      } catch (_) {
+        resolve(null);
+      }
+    });
+  }
+
+  function leerDesdeIdb() {
+    return abrirDb().then(db => {
+      if (!db) return null;
+      return new Promise(resolve => {
+        const cerrar = () => { try { db.close(); } catch (_) {} };
+        try {
+          const tx = db.transaction(STORE_NAME, 'readonly');
+          const req = tx.objectStore(STORE_NAME).get(RECORD_ID);
+          req.onsuccess = () => { cerrar(); resolve(req.result || null); };
+          req.onerror = () => { cerrar(); resolve(null); };
+          tx.onabort = () => { cerrar(); resolve(null); };
+        } catch (_) {
+          cerrar();
+          resolve(null);
+        }
+      });
+    });
+  }
+
+  function guardarEnIdb(record) {
+    return abrirDb().then(db => {
+      if (!db) return;
+      return new Promise(resolve => {
+        const cerrar = () => { try { db.close(); } catch (_) {} };
+        try {
+          const tx = db.transaction(STORE_NAME, 'readwrite');
+          tx.objectStore(STORE_NAME).put(record);
+          tx.oncomplete = () => { cerrar(); resolve(); };
+          tx.onerror = () => { cerrar(); resolve(); };
+          tx.onabort = () => { cerrar(); resolve(); };
+        } catch (_) {
+          cerrar();
+          resolve();
+        }
+      });
+    });
+  }
+
+  function sincronizar(forzar = false) {
+    if (syncPromesa) return syncPromesa;
+    if (!forzar && !catalogoCompatible) return Promise.resolve(estado());
+    sincronizando = true;
+    ultimoError = '';
+    notificar();
+
+    syncPromesa = new Promise(resolve => {
+      llamarSiaper('obtenerCatalogoFuncionarios', [], res => {
+        sincronizando = false;
+        syncPromesa = null;
+        if (res && res.catalogo === true && Array.isArray(res.items)) {
+          const ts = Number(res.generadoEn) || Date.now();
+          catalogoCompatible = true;
+          cargarEnMemoria(res.items, ts);
+          guardarEnIdb({ id: RECORD_ID, actualizadoEn: ts, items: res.items }).then(() => {
+            notificar();
+            resolve(estado());
+          });
+          return;
+        }
+        if (res && res.catalogo === false) {
+          ultimoError = res.error || 'No fue posible actualizar la nómina.';
+        } else {
+          catalogoCompatible = false;
+        }
+        notificar();
+        resolve(estado());
+      }, err => {
+        sincronizando = false;
+        syncPromesa = null;
+        if (err && err.errorCode === 'STALE_CLIENT') catalogoCompatible = false;
+        ultimoError = (err && err.message) || 'No fue posible actualizar la nómina.';
+        notificar();
+        resolve(estado());
+      });
+    });
+    return syncPromesa;
+  }
+
+  function iniciar() {
+    if (initPromesa) return initPromesa;
+    initPromesa = leerDesdeIdb().then(rec => {
+      idbListo = true;
+      if (rec && Array.isArray(rec.items) && rec.items.length) {
+        cargarEnMemoria(rec.items, rec.actualizadoEn);
+        notificar();
+        if (Date.now() - actualizadoEn > TTL_MS) sincronizar(false);
+      } else {
+        notificar();
+        sincronizar(false);
+      }
+      return estado();
+    });
+    return initPromesa;
+  }
+
+  function buscarPorRut(rut) {
+    const entry = mapaPorRut.get(String(rut || '').trim());
+    return entry ? Object.assign({}, entry.item) : null;
+  }
+
+  function buscarPorTexto(consulta, limite = 12) {
+    if (!cargado || !listaCatalogo.length) return [];
+    const norm = normalizarTexto(consulta);
+    if (!norm) return [];
+    const terminos = norm.split(' ').filter(Boolean);
+    const digitos = String(consulta || '').replace(/\D/g, '');
+    const exactos = [];
+    const activosPrefijo = [];
+    const activosResto = [];
+    const bajas = [];
+
+    for (let i = 0; i < listaCatalogo.length; i++) {
+      const entry = listaCatalogo[i];
+      let coincide = true;
+      for (let t = 0; t < terminos.length; t++) {
+        if (!entry.busqueda.includes(terminos[t])) { coincide = false; break; }
+      }
+      if (!coincide && digitos.length >= 3 && terminos.length === 1) {
+        coincide = entry.item.rut.includes(digitos);
+      }
+      if (!coincide) continue;
+
+      if (digitos && entry.item.rut.startsWith(digitos)) exactos.push(entry);
+      else if (entry.item.desvinculado) bajas.push(entry);
+      else if (entry.nombreBuscable.startsWith(norm)) activosPrefijo.push(entry);
+      else activosResto.push(entry);
+    }
+
+    const compararNombre = (a, b) => a.item.nombre.localeCompare(b.item.nombre, 'es');
+    exactos.sort((a, b) => Number(a.item.desvinculado) - Number(b.item.desvinculado) || compararNombre(a, b));
+    activosPrefijo.sort(compararNombre);
+    activosResto.sort(compararNombre);
+    bajas.sort(compararNombre);
+
+    return exactos.concat(activosPrefijo, activosResto, bajas).slice(0, limite).map(e => Object.assign({}, e.item));
+  }
+
+  function esperarListo() {
+    const base = initPromesa || iniciar();
+    return base.then(() => (syncPromesa && !cargado && catalogoCompatible) ? syncPromesa : estado());
+  }
+
+  return {
+    iniciar,
+    sincronizar,
+    esperarListo,
+    tieneCatalogo: () => cargado,
+    estaListoIdb: () => idbListo,
+    debeEsperar: () => !idbListo || (Boolean(syncPromesa) && !cargado && catalogoCompatible),
+    buscarPorRut,
+    buscarPorTexto,
+    estado,
+    onCambio(fn) {
+      listeners.add(fn);
+      try { fn(estado()); } catch (_) {}
+      return () => listeners.delete(fn);
+    }
+  };
+})();
+
+NominaLocal.iniciar();
+
 const funcionarioCache = new Map();
 const funcionarioPendiente = new Map();
+function buscarFuncionarioEnServidor(rut, onSuccess, onFailure) {
+  const cached = funcionarioCache.get(rut);
+  if (cached && Date.now() - cached.time < 300000) { onSuccess(cached.data); return; }
+  if (funcionarioPendiente.has(rut)) { funcionarioPendiente.get(rut).push([onSuccess, onFailure]); return; }
+  funcionarioPendiente.set(rut, [[onSuccess, onFailure]]);
+  const terminar = (res, error) => {
+    const listeners = funcionarioPendiente.get(rut) || [];
+    funcionarioPendiente.delete(rut);
+    if (!error) funcionarioCache.set(rut, { data: res, time: Date.now() });
+    if (funcionarioCache.size > 200) funcionarioCache.delete(funcionarioCache.keys().next().value);
+    listeners.forEach(([ok, fail]) => error ? fail(error) : ok(res));
+  };
+  llamarSiaper('buscarFuncionarioPorRUT', [rut], res => {
+      if (res && res.error) terminar(null, { message: 'No fue posible consultar la nómina.' });
+      else terminar(res, null);
+  }, error => terminar(null, error));
+}
+
 const SiaperApi = Object.freeze({
   buscarFuncionario(rut, onSuccess, onFailure) {
-    const cached = funcionarioCache.get(rut);
-    if (cached && Date.now() - cached.time < 300000) { onSuccess(cached.data); return; }
-    if (funcionarioPendiente.has(rut)) { funcionarioPendiente.get(rut).push([onSuccess, onFailure]); return; }
-    funcionarioPendiente.set(rut, [[onSuccess, onFailure]]);
-    const terminar = (res, error) => {
-      const listeners = funcionarioPendiente.get(rut) || [];
-      funcionarioPendiente.delete(rut);
-      if (!error) funcionarioCache.set(rut, { data: res, time: Date.now() });
-      if (funcionarioCache.size > 200) funcionarioCache.delete(funcionarioCache.keys().next().value);
-      listeners.forEach(([ok, fail]) => error ? fail(error) : ok(res));
-    };
-    llamarSiaper('buscarFuncionarioPorRUT', [rut], res => {
-        if (res && res.error) terminar(null, { message: 'No fue posible consultar la nómina.' });
-        else terminar(res, null);
-    }, error => terminar(null, error));
+    const rutLimpio = String(rut || '').trim();
+    const local = NominaLocal.buscarPorRut(rutLimpio);
+    if (local) { onSuccess(local); return; }
+    if (NominaLocal.tieneCatalogo()) { onSuccess({ encontrado: false, desdeCacheLocal: true }); return; }
+    if (NominaLocal.debeEsperar()) {
+      NominaLocal.esperarListo().then(() => {
+        if (NominaLocal.tieneCatalogo()) {
+          onSuccess(NominaLocal.buscarPorRut(rutLimpio) || { encontrado: false, desdeCacheLocal: true });
+          return;
+        }
+        buscarFuncionarioEnServidor(rutLimpio, onSuccess, onFailure);
+      });
+      return;
+    }
+    buscarFuncionarioEnServidor(rutLimpio, onSuccess, onFailure);
   },
+  buscarFuncionarioServidor(rut, onSuccess, onFailure) {
+    const rutLimpio = String(rut || '').trim();
+    funcionarioCache.delete(rutLimpio);
+    buscarFuncionarioEnServidor(rutLimpio, onSuccess, onFailure);
+  },
+  buscarFuncionariosTexto(consulta, limite) { return NominaLocal.buscarPorTexto(consulta, limite); },
+  validarAdmFondosExportacion(ruts) {
+    const lista = Array.from(new Set((Array.isArray(ruts) ? ruts : [])
+      .map(r => String(r ?? '').replace(/\./g, '').replace(/\s+/g, '').replace(/^0+(?=\d)/, '').trim())
+      .filter(r => /^\d{4,8}$/.test(r))));
+    if (!lista.length) return Promise.resolve({ validado: true, fuente: 'ninguna', encontrados: [] });
+
+    const desdeCache = () => {
+      if (!NominaLocal.tieneCatalogo()) return { validado: false, fuente: 'ninguna', encontrados: [] };
+      const encontrados = [];
+      lista.forEach(rut => {
+        const item = NominaLocal.buscarPorRut(rut);
+        if (item && !item.desvinculado && item.esAdmFondos) {
+          encontrados.push({ rut: item.rut, dv: item.dv, nombre: item.nombre, calidad: item.calidad || 'ADMINISTRACION DE FONDOS' });
+        }
+      });
+      return { validado: true, fuente: 'cache', encontrados };
+    };
+
+    if (typeof google === 'undefined' || !google.script || !google.script.run) {
+      return Promise.resolve(desdeCache());
+    }
+
+    return new Promise(resolve => {
+      llamarSiaper('validarAdmFondosPorRuts', [lista], res => {
+        if (res && res.validado === true && Array.isArray(res.encontrados)) {
+          resolve({ validado: true, fuente: 'dotacion', encontrados: res.encontrados });
+          return;
+        }
+        resolve(desdeCache());
+      }, () => {
+        resolve(desdeCache());
+      });
+    });
+  },
+  sincronizarNomina(forzar = true) { return NominaLocal.sincronizar(forzar); },
+  obtenerEstadoNomina() { return NominaLocal.estado(); },
+  onEstadoNomina(fn) { return NominaLocal.onCambio(fn); },
+  establecerIngreso(clave, ingresado, revision, ok, fail) { llamarSiaper('actualizarEstadoIngreso', [JSON.stringify({clave, ingresado, revision})], ok, fail); },
   guardarEmision(datos, ok, fail) { llamarSiaper('guardarEmision', [datos], ok, fail); },
-  obtenerHistorial(ok, fail, respaldos = false) { llamarSiaper('obtenerHistorialEmisiones', [respaldos], ok, fail); },
-  obtenerEmision(id, ok, fail, respaldo = false) { llamarSiaper('obtenerEmisionPorId', [id, respaldo], ok, fail); },
-  eliminarEmision(id, ok, fail, version) { llamarSiaper('eliminarEmisionBd', [id, version], ok, fail); }
+  prepararGuardado(datos, ok, fail) { llamarSiaper('prepararGuardadoEmision', [datos], ok, fail); },
+  obtenerHistorial(ok, fail, respaldos = false) { llamarSiaper('obtenerHistorialEmisiones', [respaldos, !respaldos], ok, fail); },
+  obtenerEmision(id, ok, fail, respaldo = false, documentoClave = null) { llamarSiaper('obtenerEmisionPorId', [id, respaldo, documentoClave], ok, fail); },
+  eliminarEmision(id, ok, fail, version) { llamarSiaper('eliminarEmisionBd', [id, version], ok, fail); },
+  prepararEliminacion(solicitud, ok, fail) { llamarSiaper('prepararEliminacionGuardados', [solicitud], ok, fail); },
+  eliminarDefinitivamente(solicitud, revision, ok, fail) { llamarSiaper('eliminarGuardadosDefinitivamente', [solicitud, revision], ok, fail); }
 });
 </script>

@@ -34,11 +34,12 @@ function backend() {
   const sheets = new Map(); let held = false; let flushes = 0;
   const ss = { getSheetByName: n => sheets.get(n), insertSheet(n) { const sheet = new Sheet(n); sheets.set(n, sheet); return sheet; } };
   const context = vm.createContext({ console: { error() {}, warn() {} }, Date, Set,
-    Utilities: { getUuid: () => crypto.randomUUID() },
+    Utilities: { getUuid: () => crypto.randomUUID(), DigestAlgorithm:{SHA_256:'sha256'}, Charset:{UTF_8:'utf8'}, computeDigest:(algorithm,value,charset)=>Array.from(crypto.createHash(algorithm).update(value,charset).digest()) },
     SpreadsheetApp: { openById: () => ss, flush() { assert.equal(held, true); flushes++; } },
     LockService: { getScriptLock: () => ({ waitLock() { assert.equal(held, false); held = true; }, releaseLock() { assert.equal(held, true); held = false; } }) }
   });
-  for (const name of ['Config.js', 'EmisionesRepository.js']) vm.runInContext(fs.readFileSync(name, 'utf8'), context);
+  for (const name of ['Config.js', 'EmisionesRepository.js', 'EliminacionRepository.js', 'WebApp.js']) vm.runInContext(fs.readFileSync(name, 'utf8'), context);
+  ss.insertSheet('EmisionesControl').getRange(1,1).setValue('SIAPER_OPTIMIZADO_V1');
   return { context, sheets, ss, isLocked: () => held, flushes: () => flushes };
 }
 const row = (mod = 'permisos', doc = '100') => {
@@ -58,14 +59,15 @@ function test(name, fn) { fn(); tests.push(name); console.log('OK', name); }
 function runTests() {
   test('Tres clientes crean lotes independientes y una edición obsoleta no sobrescribe', () => {
     const { context: b, sheets, isLocked } = backend();
-    const p = [payload(), payload(), payload()];
+    const p = ['100','200','300'].map(doc => payload({datos:[row('permisos',doc)]}));
     const results = p.map(x => b.guardarEmision(JSON.stringify(x)));
     assert(results.every(r => r.success)); assert.equal(sheets.get('Emisiones').rows.length, 4);
-    const edit = { ...p[0], version: 1, requestId: crypto.randomUUID(), datos: [row('permisos', '200')] };
+    const changed = row(); changed[15] = 'CORRECCION';
+    const edit = { ...p[0], version: 1, requestId: crypto.randomUUID(), datos: [changed] };
     assert.equal(b.guardarEmision(JSON.stringify(edit)).version, 2);
-    const conflict = b.guardarEmision(JSON.stringify({ ...edit, requestId: crypto.randomUUID(), datos: [row('permisos', '300')] }));
+    const conflict = b.guardarEmision(JSON.stringify({ ...edit, requestId: crypto.randomUUID(), datos: [row()] }));
     assert.equal(conflict.errorCode, 'CONFLICT');
-    assert.equal(b.obtenerEmisionPorId(p[0].id).data.datos[0][10], '200'); assert.equal(isLocked(), false);
+    assert.equal(b.obtenerEmisionPorId(p[0].id).data.datos[0][15], 'CORRECCION'); assert.equal(isLocked(), false);
     assert.equal(b.obtenerHistorialEmisiones(true).data.items.length, 1);
   });
   test('Reintento tras respuesta perdida no duplica ni vuelve a actualizar', () => {
@@ -109,13 +111,13 @@ function runTests() {
   test('Fallo de respaldo impide actualizar y eliminar; libera lock', () => {
     const { context: b, ss, isLocked } = backend(); const p = payload(); b.guardarEmision(JSON.stringify(p));
     ss.insertSheet('EmisionesRespaldo').failWrites = true;
-    assert.equal(b.guardarEmision(JSON.stringify({ ...p, version: 1, requestId: crypto.randomUUID() })).success, false);
+    assert.equal(b.guardarEmision(JSON.stringify({ ...p, datos:[Object.assign(row(),{15:'CAMBIO'})], version: 1, requestId: crypto.randomUUID() })).success, false);
     assert.equal(b.eliminarEmisionBd(p.id, 1).success, false);
     assert.equal(b.obtenerEmisionPorId(p.id).data.version, 1); assert.equal(isLocked(), false);
   });
   test('Historial incluye más de 50 lotes y documentos secundarios', () => {
-    const { context: b } = backend(); for (let i = 0; i < 130; i++) b.guardarEmision(JSON.stringify(payload()));
-    const p = payload({ datos: [row('permisos','111'),row('permisos','222')] }); b.guardarEmision(JSON.stringify(p));
+    const { context: b } = backend(); for (let i = 0; i < 130; i++) b.guardarEmision(JSON.stringify(payload({datos:[row('permisos', String(1000+i))]})));
+    const p = payload({ datos: [row('permisos','222')] }); b.guardarEmision(JSON.stringify(p));
     const items = b.obtenerHistorialEmisiones().data.items; assert.equal(items.length, 131); assert(items.find(r => r.id === p.id).busqueda.includes('222'));
   });
   test('Payloads inválidos y mezcla de módulos se rechazan', () => {

@@ -1,0 +1,14 @@
+const fs=require('node:fs'), vm=require('node:vm'), assert=require('node:assert/strict');
+const source=fs.readFileSync('CargaJS.html','utf8');
+const start=source.indexOf('function guardarProgresoEnNube('), end=source.indexOf("$('btn-manual-save').addEventListener",start);
+let calls=0, downloads=0;
+const rows=Array.from({length:210},(_,i)=>[String(i)]);
+const state={confirmado:JSON.stringify(rows),pendiente:null};
+const c=vm.createContext({guardadoEnCurso:false,historyBusy:false,currentTab:'licencias',editIndex:-1,appData:{licencias:rows},estadoPersistencia:{licencias:state},obtenerEmisionIdActual:()=> 'saved',actualizarEstadoLoteUI:()=>{},showToast:()=>{},crearIdLocal:()=> 'new',SiaperApi:{prepararGuardado:()=>{calls++}},JSON});
+vm.runInContext(source.slice(start,end),c);
+c.guardarProgresoEnNube();assert.equal(calls,0);
+c.guardarProgresoEnNube(false,()=>downloads++);assert.equal(downloads,1);assert.equal(calls,0);
+c.appData.licencias[0][0]='changed';c.guardarProgresoEnNube();assert.equal(calls,1);
+c.guardadoEnCurso=false;c.appData.licencias=JSON.parse(state.confirmado);state.pendiente={payload:{datos:rows}};c.guardarProgresoEnNube();assert.equal(calls,2);
+c.guardadoEnCurso=false;state.pendiente=null;c.guardarProgresoEnNube(true);assert.equal(calls,3);
+console.log('OK 210 registros sin cambios: cero consultas; descarga directa; cambios, pendientes y copia conservan envío.');

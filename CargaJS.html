@@ -10,6 +10,7 @@ let historyBusy = false;
 const HISTORY_BLOCK_SIZE = 24;
 let historyVisible = HISTORY_BLOCK_SIZE;
 let historyLastFocused;
+const guardadosSeleccionados = new Map();
 function abrirHistorial() {
     historyLastFocused = document.activeElement;
     panelA11y.classList.remove('open'); panelA11y.inert = true; btnA11y.setAttribute('aria-expanded', 'false');
@@ -28,12 +29,13 @@ function cerrarHistorial() {
     document.body.style.overflow = '';
     if (historyLastFocused && historyLastFocused.isConnected) historyLastFocused.focus();
 }
-function reiniciarVistaHistorial() { historyVisible = HISTORY_BLOCK_SIZE; if (historialCargado) renderizarHistorial(); }
+function reiniciarVistaHistorial() { guardadosSeleccionados.clear(); actualizarSeleccionGuardados(); historyVisible = HISTORY_BLOCK_SIZE; if (historialCargado) renderizarHistorial(); }
 
 const AUTOSAVE_KEY = 'siaper_autosave_v1';
 const BORRADOR_PREFIX = 'siaper_borrador_v2_';
 const crearIdLocal = () => crypto.randomUUID ? crypto.randomUUID() : 'local_' + Date.now() + '_' + Math.random().toString(36).slice(2);
 const borradorKey = BORRADOR_PREFIX + crearIdLocal();
+try { BorradoresLocales.iniciar(borradorKey); } catch (error) { console.warn('[SIAPER][limpieza local]',error); }
 const estadoPersistencia = Object.fromEntries(['permisos', 'licencias', 'calificaciones'].map(mod => [mod, {
     version: 0, confirmado: null, pendiente: null, error: '', saving: false
 }]));
@@ -69,7 +71,7 @@ function triggerAutoSave() {
         const borrador = obtenerBorrador();
         const comparable = JSON.stringify(Object.assign({}, borrador, { date: '' }));
         if (comparable !== ultimoBorrador) {
-            localStorage.setItem(borradorKey, JSON.stringify(borrador));
+            BorradoresLocales.escribir(borradorKey, JSON.stringify(borrador));
             ultimoBorrador = comparable;
         }
         localDisponible = true;
@@ -82,7 +84,11 @@ function triggerAutoSave() {
 }
 function programarAutoSave() { clearTimeout(autosaveTimer); autosaveTimer = setTimeout(triggerAutoSave, 350); }
 function conservarAntesDeReemplazar() {
-    try { localStorage.setItem(BORRADOR_PREFIX + crearIdLocal(), JSON.stringify(obtenerBorrador())); return true; }
+    try {
+        const borrador = obtenerBorrador();
+        if (borradorTieneTrabajo(borrador)) BorradoresLocales.conservar(borrador, crearIdLocal);
+        return true;
+    }
     catch (error) { console.warn('[SIAPER][respaldo local]', error); showToast('No se pudo crear una copia local. Guarda en nube antes de reemplazar tu trabajo.', '⚠️'); return false; }
 }
 function datosLocalesValidos(parsed) {
@@ -153,6 +159,14 @@ function checkAutoSave() {
     showToast('Hay trabajo anterior disponible en Progreso → Recuperación local.', '♻️');
 }
 document.addEventListener('DOMContentLoaded', () => { checkAutoSave(); actualizarEstadoLoteUI(); });
+$('btn-clean-local').onclick = () => {
+    if (!confirm('¿Borrar los borradores anteriores de SIAPER en este navegador? Se conservará el trabajo de las sesiones activas. No se borrará ningún guardado en la nube.')) return;
+    try {
+        const n = BorradoresLocales.limpiar(true);
+        triggerAutoSave(); checkAutoSave();
+        showToast(`${n} borradores anteriores eliminados.`, '✓');
+    } catch (error) { showToast('No se pudo limpiar el almacenamiento del navegador.', '⚠️'); }
+};
 qa('form').forEach(form => {
     form.addEventListener('input', programarAutoSave);
     form.addEventListener('change', programarAutoSave);
@@ -179,8 +193,9 @@ function actualizarEstadoLoteUI() {
     $('lbl-btn-manual-save').textContent = id ? 'Actualizar lote en nube' : 'Guardar progreso en nube';
     $('lbl-btnGuardarNubeDirecto').textContent = estado.saving ? 'Guardando…' : id ? 'Actualizar en la nube' : 'Guardar en la nube';
     $('btn-save-as-new').classList.toggle('hidden', !id && !estado.error);
-    ['btn-manual-save', 'btnGuardarNubeDirecto', 'btn-save-as-new', 'btnExportar'].forEach(key => $(key).disabled = guardadoEnCurso || historyBusy);
+    ['btn-manual-save', 'btnGuardarNubeDirecto', 'btn-save-as-new'].forEach(key => $(key).disabled = guardadoEnCurso || historyBusy);
     $('btn-restore-local').disabled = guardadoEnCurso || historyBusy;
+    actualizarSeleccionGuardados();
 }
 function iniciarNuevoLote() {
     if (guardadoEnCurso || historyBusy) return;
@@ -188,13 +203,69 @@ function iniciarNuevoLote() {
     Object.assign(estado, { version: 0, confirmado: null, pendiente: null, error: '' });
     establecerEmisionIdActual(currentTab, null);
 }
-function guardarProgresoEnNube(forzarNuevo = false, alGuardar = null) {
+function guardarProgresoEnNube(forzarNuevo = false, alGuardar = null, autorizado = null) {
     if (guardadoEnCurso || historyBusy) { showToast('Espera a que termine la operación en curso.', '⏳'); return; }
     const modulo = currentTab;
     const estado = estadoPersistencia[modulo];
     if (!appData[modulo].length) { showToast('No hay registros para guardar.', '⚠️'); return; }
     if (editIndex !== -1) { showToast('Guarda la modificación del registro antes de guardar el lote.', '⚠️'); return; }
     const snapshot = JSON.stringify(appData[modulo]);
+    const omitirGuardadoSinCambios = () => {
+        if (forzarNuevo || estado.pendiente || !obtenerEmisionIdActual(modulo) || estado.confirmado !== snapshot) return false;
+        actualizarEstadoLoteUI();
+        if (alGuardar) alGuardar(modulo, JSON.parse(snapshot));
+        else showToast('Este lote ya está guardado. No hay cambios para enviar.', '✅');
+        return true;
+    };
+    if (!autorizado) {
+        const pref = modulo.charAt(0), first = appData[modulo][0];
+        const formularioDocumento = () => modulo==='licencias' ? '' : JSON.stringify([$(`${pref}-tipoDoc`).value,$(`${pref}-numDoc`).value,$(`${pref}-fDoc`).value]);
+        const formularioInicial = formularioDocumento();
+        if (modulo !== 'licencias' && estado.confirmado && obtenerEmisionIdActual(modulo)) {
+            try {
+                const anterior=JSON.parse(estado.confirmado)[0];
+                if (anterior && [5,9,10,11].some(col=>String(anterior[col])!==String(first[col]))) forzarNuevo=true;
+            } catch(error) { console.warn('[SIAPER] No se pudo comparar el documento confirmado.'); }
+        }
+        if (modulo !== 'licencias') {
+            const documentoForm = [$(`${pref}-tipoDoc`).value, $(`${pref}-numDoc`).value.trim() || String(first[10]), fISO($(`${pref}-fDoc`).value) || String(first[11])];
+            if (($(`${pref}-numDoc`).value.trim() || $(`${pref}-fDoc`).value) && [9,10,11].some((col,i) => String(first[col]) !== documentoForm[i])) {
+                showModal({ title:'El documento del formulario cambió', message:`El lote contiene ${appData[modulo].length} registros del ${first[9]} N° ${first[10]}, pero el formulario indica N° ${documentoForm[1]}. Si confirmas, TODOS estos registros pasarán al nuevo documento y el lote anterior se conservará. Para ingresar otros funcionarios, cancela e inicia un lote nuevo.`, icon:'📂', showCancel:true,
+                    onConfirm:() => {
+                        if (currentTab !== modulo || JSON.stringify(appData[modulo]) !== snapshot) { showToast('El lote cambió. Revisa antes de guardar.','⚠️'); return; }
+                        if (!conservarAntesDeReemplazar()) return;
+                        appData[modulo] = appData[modulo].map(r => { const copy=r.slice(); [9,10,11].forEach((col,i) => copy[col]=documentoForm[i]); return copy; });
+                        iniciarNuevoLote(); renderMiniList(); triggerAutoSave(); guardarProgresoEnNube(true,alGuardar);
+                    } });
+                return;
+            }
+        }
+        if (omitirGuardadoSinCambios()) return;
+        const candidate = estado.pendiente && !forzarNuevo ? estado.pendiente.payload : {
+            id:forzarNuevo ? crearIdLocal() : obtenerEmisionIdActual(modulo) || crearIdLocal(), version:forzarNuevo || !obtenerEmisionIdActual(modulo) ? 0 : estado.version,
+            requestId:crearIdLocal(), modulo, datos:JSON.parse(snapshot)
+        };
+        guardadoEnCurso=true; estado.saving=true; actualizarEstadoLoteUI();
+        SiaperApi.prepararGuardado(JSON.stringify(candidate), info => {
+            guardadoEnCurso=false; estado.saving=false; actualizarEstadoLoteUI();
+            const doc=info.documento || {}, previo=info.anterior;
+            const hace = previo ? Math.max(0,Math.floor((Date.now()-Date.parse(previo.fecha))/60000)) : 0;
+            const tiempo = hace < 60 ? `${hace} minuto(s)` : hace < 1440 ? `${Math.floor(hace/60)} hora(s)` : `${Math.floor(hace/1440)} día(s)`;
+            const mensaje = `Se guardará ${doc.tipo} N° ${doc.numero}, fecha ${doc.fecha}, con ${info.cantidad} registros. `+
+                (previo ? `El anterior fue hace ${tiempo} y contiene ${previo.cantidad} registros. ` : 'No hay un guardado anterior de este documento. ')+
+                (info.mayor ? `La versión más completa tiene ${info.mayor.cantidad} registros. ` : '');
+            const faltanRegistros = Boolean(info.faltantes);
+            showModal({ title:faltanRegistros ? 'Faltan registros del guardado anterior' : 'Confirmar guardado en nube',
+                message:mensaje+(faltanRegistros ? `Este lote omite ${info.faltantes} registro(s) de la versión más completa. Puedes recuperarla desde el historial y revisar sus funcionarios, o guardar de igual forma. Se conservará un respaldo del guardado anterior.` : ''),
+                icon:faltanRegistros ? '⚠️' : '☁️',showCancel:true,
+                confirmText:faltanRegistros ? 'Guardar de igual forma' : 'Entendido',warning:faltanRegistros,onConfirm:() => {
+                if (currentTab !== modulo || JSON.stringify(appData[modulo]) !== snapshot || formularioDocumento()!==formularioInicial) { showToast('El lote o el documento cambió. Confirma nuevamente.','⚠️'); return; }
+                guardarProgresoEnNube(forzarNuevo,alGuardar,{revision:info.revision,permitirFaltantes:faltanRegistros});
+            } });
+        }, error => { guardadoEnCurso=false; estado.saving=false; actualizarEstadoLoteUI(); showModal({title:'No se pudo revisar el guardado',message:error.message,icon:'⚠️'}); });
+        return;
+    }
+    if (omitirGuardadoSinCambios()) return;
     let pendiente = estado.pendiente;
     if (pendiente && pendiente.payload.datos && JSON.stringify(pendiente.payload.datos) !== snapshot && !forzarNuevo) {
         showToast('Primero se confirmará el envío pendiente. Luego podrás guardar los cambios nuevos.', 'ℹ️');
@@ -206,6 +277,8 @@ function guardarProgresoEnNube(forzarNuevo = false, alGuardar = null) {
         pendiente = { payload: { id, version, requestId: crearIdLocal(), modulo, cantidadRegistros: appData[modulo].length, datos: JSON.parse(snapshot) } };
         estado.pendiente = pendiente;
     }
+    pendiente.payload.revisionDocumento = autorizado.revision;
+    pendiente.payload.permitirFaltantes = autorizado.permitirFaltantes === true;
     guardadoEnCurso = true; estado.saving = true; estado.error = '';
     triggerAutoSave();
     const timer = setTimeout(() => showToast('El servidor sigue procesando. No cierres esta pestaña; el borrador local se conserva.', '⏳'), 20000);
@@ -217,8 +290,22 @@ function guardarProgresoEnNube(forzarNuevo = false, alGuardar = null) {
         estado.pendiente = null;
         establecerEmisionIdActual(modulo, res.id);
         triggerAutoSave();
-        showToast(estado.confirmado === JSON.stringify(appData[modulo]) ? 'Lote guardado en nube.' : 'Envío confirmado. Aún hay cambios nuevos por guardar.', '✅');
-        cargarListaHistorial();
+        showToast(res.sinCambios ? 'Sin cambios: se conserva el guardado existente.' : estado.confirmado === JSON.stringify(appData[modulo]) ? `Guardado ${res.documento ? res.documento.tipo+' N° '+res.documento.numero : modulo}.` : 'Envío confirmado. Aún hay cambios nuevos por guardar.', '✅');
+        $('history-backups').checked = false; $('history-search').value=''; $('history-module').value=''; $('history-order').value='desc'; $('history-ingreso').value='';
+        // Mostrar el resultado CONFIRMADO antes de la lectura de reconciliación.
+        ++historialRequest;
+        const fila=pendiente.payload.datos[0];
+        const documento=res.documento || (modulo==='licencias' ? {tipo:'Licencia',numero:fila[5],fecha:fila[6]} : {tipo:fila[9],numero:fila[10],fecha:fila[11],servicio:fila[5]});
+        const resumen={id:res.id,fecha:res.fecha,modulo,cantidad:pendiente.payload.datos.length,version:res.version,documento,respaldo:false,motivo:'',busqueda:[documento.tipo,documento.numero,documento.fecha].join(' ')};
+        const limpiarClave = v => String(v == null ? '' : v).trim().toUpperCase().replace(/\s+/g,' ');
+        resumen.claveDocumento = JSON.stringify([modulo].concat((modulo === 'licencias' ? [fila[5],fila[6]] : [fila[5],fila[9],fila[10],fila[11]]).map(limpiarClave)));
+        const categoria = historialesEnMemoria.find(h => h.claveDocumento === resumen.claveDocumento);
+        if (categoria) Object.assign(resumen,{ingresado:categoria.ingresado,estadoFecha:categoria.estadoFecha,estadoRevision:categoria.estadoRevision});
+        historialesEnMemoria=historialesEnMemoria.filter(h=>!h.respaldo && h.id!==res.id);
+        historialOmitidos=0;
+        historialesEnMemoria.unshift(resumen); historialCargado=true; historyVisible=HISTORY_BLOCK_SIZE;
+        renderizarHistorial();
+        cargarListaHistorial(true);
         if (alGuardar && estado.confirmado === snapshot) alGuardar(modulo, JSON.parse(snapshot));
     }, error => {
         terminar();
@@ -237,16 +324,31 @@ $('btn-history-close').addEventListener('click', cerrarHistorial);
 $('history-search').addEventListener('input', reiniciarVistaHistorial);
 $('history-module').addEventListener('change', reiniciarVistaHistorial);
 $('history-order').addEventListener('change', reiniciarVistaHistorial);
+$('history-ingreso').addEventListener('change', reiniciarVistaHistorial);
 $('history-more').addEventListener('click', () => { historyVisible += HISTORY_BLOCK_SIZE; renderizarHistorial(); });
 $('history-overlay').addEventListener('click', cerrarHistorial);
 $('history-refresh').addEventListener('click', cargarListaHistorial);
 $('history-backups').addEventListener('change', cargarListaHistorial);
+document.addEventListener('click', event => {
+    qa('.history-menu[open]').forEach(menu => {
+        if (!menu.contains(event.target) || event.target.closest('button')) menu.open = false;
+    });
+});
+document.addEventListener('toggle', event => {
+    const menu = event.target;
+    if (!menu.matches('.history-menu') || !menu.open) return;
+    if (window.SiaperTutorial && SiaperTutorial.active) return;
+    qa('.history-menu[open]').forEach(other => { if (other !== menu) other.open = false; });
+    menu.querySelector('.history-menu-content').scrollIntoView({block:'nearest'});
+}, true);
 document.addEventListener('keydown', event => {
     if (!$('app-modal').classList.contains('hidden')) return;
+    const menu = document.querySelector('.history-menu[open]');
+    if (event.key === 'Escape' && menu) { event.preventDefault(); menu.open = false; menu.querySelector('summary').focus(); return; }
     if (event.key === 'Escape') { if (!panelHistory.inert) cerrarHistorial(); if (panelA11y.classList.contains('open')) cerrarAccesibilidad(); }
     const panelActivo = !panelHistory.inert ? panelHistory : panelA11y.classList.contains('open') ? panelA11y : null;
     if (event.key === 'Tab' && panelActivo) {
-        const elements = Array.from(panelActivo.querySelectorAll('button:not([disabled]),input,select')).filter(el => el.getClientRects().length);
+        const elements = Array.from(panelActivo.querySelectorAll('button:not([disabled]),input,select,summary')).filter(el => el.getClientRects().length);
         const first = elements[0], last = elements[elements.length - 1];
         if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
         else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
@@ -276,6 +378,7 @@ function coincideBusquedaHistorial(historial, termino) {
         historial.busqueda,
         historial.fecha,
         historial.motivo,
+        historial.ingresado ? 'ya ingresado SIAPER' : 'pendiente de ingreso SIAPER',
         documento.tipo,
         documento.numero,
         documento.fecha
@@ -286,9 +389,10 @@ function coincideBusquedaHistorial(historial, termino) {
 function renderizarHistorial() {
     const termino = normalizarBusquedaHistorial($('history-search').value);
     const modulo = $('history-module').value;
+    const ingreso = $('history-ingreso').value;
     const orden = $('history-order').value === 'asc' ? 1 : -1;
     const lotes = historialesEnMemoria.map((h, index) => ({ h, index }))
-        .filter(({ h }) => (!modulo || h.modulo === modulo) && coincideBusquedaHistorial(h, termino))
+        .filter(({ h }) => (!modulo || h.modulo === modulo) && (!ingreso || Boolean(h.ingresado) === (ingreso === 'ingresado')) && coincideBusquedaHistorial(h, termino))
         .sort((a, b) => orden * ((Date.parse(a.h.fecha) || 0) - (Date.parse(b.h.fecha) || 0)));
     const abiertos = new Set(Array.from($('history-list').querySelectorAll('details[open]')).map(el => el.dataset.groupKey));
     const porDocumento = new Map();
@@ -296,72 +400,108 @@ function renderizarHistorial() {
         const d = item.h.documento || {};
         // Número, tipo, fecha y módulo distinguen documentos de distintos años o trámites.
         const key = d.numero && d.fecha && d.tipo
-            ? JSON.stringify([item.h.modulo, normalizarBusquedaHistorial(d.tipo), normalizarBusquedaHistorial(d.numero), d.fecha])
+            ? JSON.stringify([item.h.modulo, d.servicio || '', normalizarBusquedaHistorial(d.tipo), normalizarBusquedaHistorial(d.numero), d.fecha])
             : JSON.stringify(['lote', item.h.id]);
         if (!porDocumento.has(key)) porDocumento.set(key, { key, items: [] });
         porDocumento.get(key).items.push(item);
     });
     const grupos = Array.from(porDocumento.values());
-    grupos.forEach(g => g.items.sort((a, b) => ((Date.parse(b.h.fecha) || 0) - (Date.parse(a.h.fecha) || 0)) || b.index - a.index));
+    grupos.forEach(g => g.items.sort((a, b) => Number(a.h.respaldo)-Number(b.h.respaldo) || ((Date.parse(b.h.fecha) || 0) - (Date.parse(a.h.fecha) || 0)) || b.index - a.index));
     grupos.sort((a, b) => orden * ((Date.parse(a.items[0].h.fecha) || 0) - (Date.parse(b.items[0].h.fecha) || 0)));
     const visibles = grupos.slice(0, historyVisible);
     $('history-result-count').classList.remove('hidden');
     $('history-result-count').textContent = `${lotes.length} de ${historialesEnMemoria.length} lotes`;
-    $('history-display-count').textContent = `Mostrando ${visibles.length} de ${grupos.length} documentos · ${lotes.length} lotes${historialOmitidos ? ' · ' + historialOmitidos + ' lotes ilegibles conservados' : ''}.`;
+    $('history-display-count').textContent = `Mostrando ${visibles.length} de ${grupos.length} documentos · ${lotes.length} lotes · ${grupos.filter(g => g.items[0].h.ingresado).length} ya ingresados · ${grupos.filter(g => !g.items[0].h.ingresado).length} pendientes${historialOmitidos ? ' · ' + historialOmitidos + ' lotes ilegibles conservados' : ''}.`;
     $('history-more').classList.toggle('hidden', visibles.length >= grupos.length);
     $('history-more').textContent = `Mostrar ${Math.min(HISTORY_BLOCK_SIZE, grupos.length - visibles.length)} documentos más`;
     if (!lotes.length) {
-        $('history-list').textContent = termino || modulo ? 'No hay lotes que coincidan. Prueba otro número o módulo.' : $('history-backups').checked ? 'Todavía no hay versiones respaldadas.' : 'Tus lotes guardados aparecerán aquí.';
+        $('history-list').textContent = termino || modulo || ingreso ? 'No hay lotes que coincidan. Prueba otros filtros.' : $('history-backups').checked ? 'Todavía no hay versiones respaldadas.' : 'Tus lotes guardados aparecerán aquí.';
         return;
     }
     const nombres = { permisos: 'Permisos y feriados', licencias: 'Licencias médicas', calificaciones: 'Calificaciones' };
-    const renderCard = ({ h, index }) => {
+    const renderCard = ({ h, index }, documentoCompleto = false) => {
         const documento = h.documento || {};
         const fecha = new Date(h.fecha);
         const fechaTexto = Number.isNaN(fecha.getTime()) ? 'Sin fecha registrada' : fecha.toLocaleDateString('es-CL', { day: '2-digit', month: '2-digit', year: 'numeric' });
         const horaTexto = Number.isNaN(fecha.getTime()) ? '' : fecha.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' });
-        const actual = h.id === obtenerEmisionIdActual(h.modulo);
-        return `<article class="history-card" data-active="${actual}">
-            <div class="history-card-header"><span class="history-module">${escapeHtml(nombres[h.modulo] || h.modulo)}</span><span>${escapeHtml(fechaTexto)} · ${escapeHtml(horaTexto)}</span></div>
-            <h4 class="history-document">${escapeHtml(documento.tipo || 'Documento')} N° ${escapeHtml(documento.numero || 'S/N')}</h4>
-            <p class="history-caption">Fecha del documento: ${escapeHtml(documento.fecha || 'Sin fecha')}</p>
-            <div class="history-info"><strong>${Number(h.cantidad) || 0} ${Number(h.cantidad) === 1 ? 'registro' : 'registros'}</strong><span>${h.respaldo ? 'Respaldo' : actual ? 'Lote en curso' : 'Guardado en nube'}</span></div>
-            ${h.respaldo ? '<p class="history-caption">' + escapeHtml(h.motivo) + '</p>' : ''}
+        const actual = !h.respaldo && h.id === obtenerEmisionIdActual(h.modulo);
+        const seleccionado = guardadosSeleccionados.has(claveSeleccionGuardado(h));
+        const borrarTodo = documentoCompleto && h.modulo !== 'licencias' && h.claveDocumento;
+        const menu = documentoCompleto && (!h.respaldo || borrarTodo) ? `<details class="history-menu"><summary aria-label="Más acciones del documento ${escapeHtml(documento.numero || '')}"><span aria-hidden="true">···</span></summary><div class="history-menu-content">
+            ${!h.respaldo ? `<button type="button" class="delete" aria-label="Eliminar lote ${escapeHtml(documento.numero || '')}" onclick="eliminarEmisionNube(${index})"><strong>Eliminar guardado actual</strong><span>Conserva una copia en respaldos</span></button>` : ''}
+            ${borrarTodo ? `<button type="button" class="delete-document" onclick="borrarDocumentoCompleto(${index})"><strong>Borrar todo el documento</strong><span>Elimina el actual y todos sus anteriores</span></button>` : ''}
+        </div></details>` : '';
+        return `<article class="history-card" data-ingresado="${Boolean(h.ingresado)}" data-active="${actual}" data-previous="${Boolean(h.respaldo)}" data-selected="${seleccionado}">
+            <div class="history-card-header"><span class="history-module" data-module="${escapeHtml(h.modulo)}">${escapeHtml(nombres[h.modulo] || h.modulo)}</span><label class="history-selection-control" title="Seleccionar este guardado"><input type="checkbox" class="history-select" data-index="${index}" ${seleccionado ? 'checked' : ''} ${historyBusy || guardadoEnCurso ? 'disabled' : ''} onchange="seleccionarGuardado(${index},this.checked)"><span class="sr-only">Seleccionar ${escapeHtml(documento.tipo || 'documento')} ${escapeHtml(documento.numero || '')}, ${h.respaldo ? 'versión anterior' : 'guardado actual'}, ${escapeHtml(fechaTexto)} ${escapeHtml(horaTexto)}</span></label></div>
+            <div class="history-document-heading"><span class="history-document-icon" aria-hidden="true"><svg width="22" height="26" viewBox="0 0 24 28" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 1.5h11l6 6V26H4zM15 1.5V8h6M8 13h9M8 17h9M8 21h6"/></svg></span><div><h4 class="history-document"><span class="history-document-type">${escapeHtml(documento.tipo || 'Documento')}</span><span class="history-document-number">N° ${escapeHtml(documento.numero || 'S/N')}</span></h4><p class="history-caption">Fecha del acto · ${escapeHtml(documento.fecha || 'Sin fecha')}</p></div></div>
+            ${documentoCompleto && h.claveDocumento ? `<label class="history-ingreso-control"><input type="checkbox" class="history-ingreso-check" ${h.ingresado ? 'checked' : ''} ${historyBusy || guardadoEnCurso ? 'disabled' : ''} onchange="cambiarIngresoDocumento(${index},this.checked)"> <span>${h.ingresado ? 'Ya ingresado en SIAPER' : 'Pendiente de ingreso en SIAPER'}</span></label>` : `<p class="history-caption">${h.ingresado ? '✓ Ya ingresado en SIAPER' : 'Pendiente de ingreso en SIAPER'}</p>`}
+            ${h.estadoFecha ? `<p class="history-caption">Categoría actualizada: ${escapeHtml(new Date(h.estadoFecha).toLocaleString('es-CL'))}</p>` : ''}
+            <div class="history-info"><strong>${Number(h.cantidad) || 0} ${Number(h.cantidad) === 1 ? 'registro' : 'registros'}</strong><span class="history-state">${h.respaldo ? 'Versión anterior' : actual ? 'Lote en curso' : 'Guardado actual'}</span></div>
+            <p class="history-saved-date">Guardado el ${escapeHtml(fechaTexto)}${horaTexto ? ' · ' + escapeHtml(horaTexto) : ''}</p>
+            ${h.respaldo ? '<p class="history-caption history-version-reason">' + escapeHtml(h.motivo) + '</p>' : ''}
             <div class="history-actions"><button type="button" class="btn-ghost restore" onclick="restaurarEmisionPorIndex(${index})">${h.respaldo ? 'Recuperar copia' : 'Restaurar lote'}</button>
-                ${h.respaldo ? '' : `<button type="button" class="btn-ghost delete" aria-label="Eliminar lote ${escapeHtml(documento.numero || '')}" onclick="eliminarEmisionNube(${index})">Eliminar</button>`}
+                ${menu}
             </div>
         </article>`;
     };
     $('history-list').innerHTML = visibles.map(g => {
-        const latest = renderCard(g.items[0]);
-        if (g.items.length === 1) return latest;
+        const primero = g.items[0];
+        const latest = renderCard(primero,true);
+        const mayor = g.items.reduce((best,item) => item.h.cantidad > best.h.cantidad ? item : best, g.items[0]);
+        const aviso = mayor.h.cantidad > g.items[0].h.cantidad ? `<div class="history-coverage"><strong>Atención: el último tiene ${Number(g.items[0].h.cantidad)} registros; una versión anterior contiene ${Number(mayor.h.cantidad)}.</strong><button type="button" class="btn-ghost" onclick="restaurarEmisionPorIndex(${mayor.index})">Revisar versión más completa</button></div>` : '';
+        if (g.items.length === 1) return `<section class="history-group">${latest}<p class="history-no-previous">Sin guardados anteriores de este documento</p></section>`;
         const numero = g.items[0].h.documento.numero;
-        return `<section class="history-group">${latest}
+        return `<section class="history-group">${latest}${aviso}
             <details class="history-previous" data-group-key="${escapeHtml(g.key)}" ${abiertos.has(g.key) ? 'open' : ''}>
-                <summary aria-label="Ver ${g.items.length - 1} guardados anteriores del documento ${escapeHtml(numero)}">${g.items.length - 1} ${g.items.length === 2 ? 'guardado anterior' : 'guardados anteriores'}</summary>
-                <div class="history-previous-list">${g.items.slice(1).map(renderCard).join('')}</div>
+                <summary aria-label="Ver ${g.items.length - 1} guardados anteriores del documento ${escapeHtml(numero)}"><span>Ver guardados anteriores</span><span class="history-version-count">${g.items.length-1}</span></summary>
+                <div class="history-previous-list"><p class="history-caption">Elige una versión para recuperarla o selecciónala para gestionar los guardados.</p>${g.items.slice(1).map(item => renderCard(item)).join('')}</div>
             </details>
         </section>`;
     }).join('');
+    actualizarSeleccionGuardados();
 }
 
-function cargarListaHistorial() {
+function cambiarIngresoDocumento(index, ingresado) {
+    const h = historialesEnMemoria[index];
+    if (!h || !h.claveDocumento || historyBusy || guardadoEnCurso) { renderizarHistorial(); return; }
+    historyBusy = true; ++historialRequest; actualizarEstadoLoteUI();
+    renderizarHistorial();
+    SiaperApi.establecerIngreso(h.claveDocumento, ingresado, h.estadoRevision || 0, res => {
+        historialesEnMemoria.forEach(item => {
+            if (item.claveDocumento === res.claveDocumento) Object.assign(item, res);
+        });
+        historyBusy = false; actualizarEstadoLoteUI(); renderizarHistorial();
+        showToast(ingresado ? 'Documento marcado como ya ingresado en SIAPER.' : 'Documento marcado como pendiente de ingreso.', '✅');
+    }, error => {
+        historyBusy = false; actualizarEstadoLoteUI(); renderizarHistorial();
+        showModal({title:'No se confirmó la categoría',message:error.message + ' La marca se conserva sin cambios hasta confirmar con el servidor.',icon:'⚠️'});
+    });
+}
+
+function cargarListaHistorial(silencioso = false) {
     if (historyBusy) return;
+    guardadosSeleccionados.clear(); actualizarSeleccionGuardados();
     const request = ++historialRequest;
+    const respaldos = $('history-backups').checked;
     historyVisible = HISTORY_BLOCK_SIZE;
     $('history-more').classList.add('hidden');
-    historialCargado = false;
-    $('history-list').textContent = 'Consultando servidor…';
+    if (silencioso !== true) {
+        historialCargado = false;
+        $('history-list').textContent = 'Consultando servidor…';
+    }
     SiaperApi.obtenerHistorial(res => {
         if (request !== historialRequest) return;
+        if (respaldos !== $('history-backups').checked) return;
         historialesEnMemoria = res.items;
+        $('history-retention-note').textContent = res.retencionDias ? `Se retiran respaldos redundantes de menos de ${res.registrosProtegidos || 50} registros y más de ${res.retencionDias} días. Se conservan los de 50 o más, los datos exclusivos y al menos un anterior.` : 'Las versiones con datos exclusivos se conservan.';
         historialOmitidos = res.omitidos;
         historialCargado = true;
         renderizarHistorial();
     }, error => {
         if (request !== historialRequest) return;
-        $('history-list').textContent = error.message || 'No se pudo cargar el historial. Usa Actualizar para reintentar.';
-    }, $('history-backups').checked);
+        if (silencioso === true && historialCargado) showToast('El guardado está confirmado. No se pudo actualizar el resto del historial; usa Actualizar.','⚠️');
+        else $('history-list').textContent = error.message || 'No se pudo cargar el historial. Usa Actualizar para reintentar.';
+    }, respaldos);
 }
 function restaurarEmisionPorIndex(index) {
     if (guardadoEnCurso || historyBusy) return;
@@ -379,7 +519,7 @@ function restaurarEmisionPorIndex(index) {
     }, error => {
         historyBusy = false; actualizarEstadoLoteUI();
         showToast(error.message || 'No fue posible recuperar el lote.', '⚠️'); cargarListaHistorial();
-    }, h.respaldo);
+    }, h.respaldo, h.documentoClave);
 }
 function aplicarEmisionRestaurada(emision) {
     const mod = emision.modulo;
@@ -403,6 +543,74 @@ function aplicarEmisionRestaurada(emision) {
     renderMiniList(); validarActual(); triggerAutoSave();
     cerrarHistorial();
     showToast(emision.id ? 'Lote recuperado. Se verificará su versión al guardar.' : 'Respaldo recuperado como copia independiente. Guarda para crear el lote.', '☁️');
+}
+function claveSeleccionGuardado(h) { return JSON.stringify([h.id,Boolean(h.respaldo),h.documentoClave || null]); }
+function seleccionarGuardado(index, checked) {
+    if (historyBusy || guardadoEnCurso) return;
+    const h = historialesEnMemoria[index];
+    if (!h) return;
+    const key = claveSeleccionGuardado(h);
+    if (checked) guardadosSeleccionados.set(key,{id:h.id,respaldo:Boolean(h.respaldo),documentoClave:h.documentoClave || null,version:h.version});
+    else guardadosSeleccionados.delete(key);
+    actualizarSeleccionGuardados();
+}
+function actualizarSeleccionGuardados() {
+    const busy = historyBusy || guardadoEnCurso;
+    const cantidad = guardadosSeleccionados.size;
+    $('history-selection-bar').dataset.selected = String(cantidad > 0);
+    $('history-selection-count').textContent = cantidad ? `${cantidad} ${cantidad === 1 ? 'guardado seleccionado' : 'guardados seleccionados'}` : 'Ningún guardado seleccionado';
+    $('history-clear-selection').disabled = busy || !cantidad;
+    $('history-delete-selected').textContent = `Borrar seleccionados (${guardadosSeleccionados.size})`;
+    $('history-delete-selected').disabled = busy || !guardadosSeleccionados.size;
+    ['history-select-visible','history-refresh'].forEach(id => $(id).disabled = busy);
+    qa('.history-select,.delete-document,.history-menu .delete').forEach(el => el.disabled = busy);
+    qa('.history-select').forEach(el => {
+        const h = historialesEnMemoria[Number(el.dataset.index)];
+        if (!h) return;
+        el.checked = guardadosSeleccionados.has(claveSeleccionGuardado(h));
+        el.closest('.history-card').dataset.selected = String(el.checked);
+    });
+}
+$('history-select-visible').onclick = () => {
+    if (historyBusy || guardadoEnCurso) return;
+    Array.from(qa('.history-select')).filter(el => el.getClientRects().length && !el.closest('.history-previous:not([open])')).forEach(el => { el.checked = true; seleccionarGuardado(Number(el.dataset.index),true); });
+};
+$('history-clear-selection').onclick = () => { guardadosSeleccionados.clear(); renderizarHistorial(); actualizarSeleccionGuardados(); };
+$('history-delete-selected').onclick = () => solicitarBorradoDefinitivo({guardados:Array.from(guardadosSeleccionados.values())});
+function borrarDocumentoCompleto(index) {
+    const h = historialesEnMemoria[index];
+    if (h && h.claveDocumento && h.modulo !== 'licencias') solicitarBorradoDefinitivo({documentos:[h.claveDocumento]});
+}
+function desvincularGuardadosBorrados(ids) {
+    ['permisos','licencias','calificaciones'].forEach(mod => {
+        if (!(ids || []).includes(obtenerEmisionIdActual(mod))) return;
+        Object.assign(estadoPersistencia[mod], {version:0,confirmado:null,pendiente:null,error:''});
+        establecerEmisionIdActual(mod,null);
+    });
+    triggerAutoSave();
+}
+function solicitarBorradoDefinitivo(solicitud) {
+    if (historyBusy || guardadoEnCurso) return;
+    if (!solicitud.documentos && !solicitud.guardados.length) return;
+    historyBusy = true; historialRequest++; actualizarEstadoLoteUI();
+    const terminar = () => { historyBusy = false; actualizarEstadoLoteUI(); };
+    SiaperApi.prepararEliminacion(solicitud, plan => {
+        const documentos = plan.documentos.map(d => `${d.modulo}: ${d.tipo} N° ${d.numero} · ${d.fecha}`).join('\n');
+        const aviso = `BORRADO DEFINITIVO\n\n${documentos}\n\n${plan.actuales} guardado(s) actual(es), ${plan.anteriores} versión(es) anterior(es). ${plan.registros} registros contando todas las versiones.\n\nSe borrará del historial de la nube sin crear otro respaldo. No se puede deshacer desde la aplicación. Los borradores locales y las copias externas o de mantenimiento no se eliminan con esta acción.${plan.ilegibles ? '\nHay filas ilegibles que no pueden identificarse y se conservarán.' : ''}\n\n¿Confirmas el borrado?`;
+        if (!confirm(aviso)) { terminar(); return; }
+        SiaperApi.eliminarDefinitivamente(solicitud,plan.revision,res => {
+            terminar(); desvincularGuardadosBorrados(res.afectados);
+            guardadosSeleccionados.clear(); cargarListaHistorial();
+            showToast(`${res.completados} guardado(s) borrado(s) definitivamente.`, '✓');
+        }, error => {
+            terminar();
+            // Ante un resultado incierto, no reutilizar IDs de la selección sin revisar.
+            const ids = error.data && error.data.afectados || historialesEnMemoria.filter(h => !h.respaldo).map(h => h.id);
+            desvincularGuardadosBorrados(ids);
+            cargarListaHistorial();
+            showModal({title:'Revisar resultado del borrado',message:error.message || 'No se pudo confirmar el borrado. Actualiza el historial antes de reintentar.',icon:'⚠️'});
+        });
+    }, error => { terminar(); showToast(error.message || 'No se pudo preparar el borrado.', '⚠️'); });
 }
 function eliminarEmisionNube(index) {
     if (guardadoEnCurso || historyBusy) return;
